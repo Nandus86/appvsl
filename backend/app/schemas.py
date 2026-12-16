@@ -1,0 +1,109 @@
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+from pydantic import BaseModel, EmailStr, Field
+
+
+class RegisterIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    email: EmailStr
+    password: str = Field(..., min_length=6, max_length=100)
+    phone: str = Field(default="", max_length=40)
+    business_name: str = Field(..., min_length=2, max_length=120)
+    slug: str = Field(default="", max_length=64)
+    niche: str = Field(default="barbearia", max_length=32)
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=1, max_length=100)
+
+
+class UserOut(BaseModel):
+    id: UUID
+    email: str
+    name: str
+    phone: str
+    role: str
+    is_active: bool
+    created_at: datetime
+
+
+class TenantOut(BaseModel):
+    id: UUID
+    owner_id: UUID
+    slug: str
+    name: str
+    niche: str
+    status: str
+    blocked_reason: str
+    plan: str
+    max_services: int
+    max_pros: int
+    published: bool
+    published_at: datetime | None
+    approved_at: datetime | None
+    draft_config: dict[str, Any]
+    published_config: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class TenantUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    slug: str | None = Field(default=None, max_length=64)
+    niche: str | None = Field(default=None, max_length=32)
+    draft_config: dict[str, Any] | None = None
+
+
+class ParseTextIn(BaseModel):
+    text: str = Field(..., min_length=10)
+
+
+class PublicBookingIn(BaseModel):
+    customer_name: str = Field(..., min_length=2, max_length=120)
+    customer_phone: str = Field(default="", max_length=40)
+    note: str = Field(default="", max_length=500)
+    booking_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    booking_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")
+    pro_id: str = Field(default="any", max_length=64)
+    service_ids: list[str] = Field(..., min_length=1)
+    coupon_code: str = Field(default="", max_length=32)
+    payment_method: str = Field(default="local", max_length=32)
+    channel: str = Field(default="App", max_length=24)
+
+
+class BookingStatusIn(BaseModel):
+    status: str = Field(..., pattern=r"^(Confirmado|Pendente|Concluído|Cancelado)$")
+
+
+class PushCreateIn(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    message: str = Field(default="", max_length=500)
+    audience: str = Field(default="Todos os clientes", max_length=64)
+    scheduled_for: datetime | None = None
+
+
+class AdminBlockIn(BaseModel):
+    reason: str = Field(default="Acesso suspenso pela administração.", max_length=500)
+
+
+class AdminTenantPatchIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    slug: str | None = Field(default=None, max_length=64)
+    plan: str | None = Field(default=None, max_length=32)
+    max_services: int | None = Field(default=None, ge=1, le=500)
+    max_pros: int | None = Field(default=None, ge=1, le=200)
+    published: bool | None = None
+
+
+class AdminCreateTenantIn(BaseModel):
+    owner_name: str = Field(..., min_length=2, max_length=120)
+    owner_email: EmailStr
+    owner_password: str = Field(..., min_length=6, max_length=100)
+    owner_phone: str = Field(default="", max_length=40)
+    business_name: str = Field(..., min_length=2, max_length=120)
+    slug: str = Field(default="", max_length=64)
+    niche: str = Field(default="barbearia", max_length=32)
+    status: str = Field(default="active", pattern=r"^(active|pending|blocked)$")
+    plan: str = Field(default="free", max_length=32)

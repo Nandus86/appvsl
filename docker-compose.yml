@@ -1,0 +1,39 @@
+services:
+  agenda-db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: agenda
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - agenda_pgdata:/var/lib/postgresql
+
+  agenda-api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@agenda-db:5432/agenda
+      JWT_SECRET: local-dev-secret
+      ADMIN_EMAIL: admin@agendapp.local
+      ADMIN_PASSWORD: admin123456
+      UPLOAD_DIR: /app/uploads
+    ports:
+      - "8000:8000"
+    depends_on:
+      - agenda-db
+    volumes:
+      - agenda_uploads:/app/uploads
+
+  agenda-web:
+    build: ./frontend
+    environment:
+      API_UPSTREAM: http://agenda-api:8000
+    ports:
+      - "8080:80"
+    depends_on:
+      - agenda-api
+
+volumes:
+  agenda_pgdata:
+  agenda_uploads:

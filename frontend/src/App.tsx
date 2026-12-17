@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { api, getToken, setToken } from './lib/api';
-import type { Tenant, User } from './lib/types';
+import type { StaffAccount, Tenant, User } from './lib/types';
 import { AdminPage } from './pages/AdminPage';
 import { LoginPage, RegisterPage } from './pages/AuthPages';
 import { EditorPage } from './pages/EditorPage';
@@ -12,6 +12,7 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [tenant, setTenant] = useState<Tenant | null>(null);
+  const [staff, setStaff] = useState<StaffAccount | null>(null);
 
   useEffect(() => {
     const t = getToken();
@@ -19,10 +20,11 @@ export function App() {
       setReady(true);
       return;
     }
-    api<{ user: User; tenant: Tenant | null }>('/api/v1/auth/me')
+    api<{ user: User; tenant: Tenant | null; staff?: StaffAccount | null }>('/api/v1/auth/me')
       .then((res) => {
         setUser(res.user);
         setTenant(res.tenant);
+        setStaff(res.staff || null);
       })
       .catch(() => {
         setToken(null);
@@ -40,14 +42,16 @@ export function App() {
     );
   }
 
-  const onAuth = (u: User, t: Tenant | null) => {
+  const onAuth = (u: User, t: Tenant | null, s: StaffAccount | null = null) => {
     setUser(u);
     setTenant(t);
+    setStaff(s);
   };
 
   const onLogout = () => {
     setUser(null);
     setTenant(null);
+    setStaff(null);
   };
 
   return (
@@ -69,7 +73,7 @@ export function App() {
           path="/painel"
           element={
             user && tenant ? (
-              <TenantAdminPage user={user} tenant={tenant} onLogout={onLogout} />
+              <TenantAdminPage user={user} tenant={tenant} staff={staff} onLogout={onLogout} />
             ) : user?.role === 'superadmin' ? (
               <Navigate to="/admin" replace />
             ) : (
@@ -93,7 +97,11 @@ export function App() {
           path="/editor"
           element={
             user && tenant ? (
-              <EditorPage user={user} tenant={tenant} onTenantUpdate={setTenant} onLogout={onLogout} />
+              user.role === 'staff' ? (
+                <Navigate to="/painel" replace />
+              ) : (
+                <EditorPage user={user} tenant={tenant} onTenantUpdate={setTenant} onLogout={onLogout} />
+              )
             ) : user?.role === 'superadmin' ? (
               <Navigate to="/admin" replace />
             ) : (

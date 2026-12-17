@@ -23,6 +23,35 @@ def get_loyalty_cfg(config: dict | None) -> dict:
     }
 
 
+def get_customer_fields_cfg(config: dict | None) -> dict:
+    raw = (config or {}).get("customerFields") or {}
+    default_fields = {
+        "birth_date": True,
+        "cpf": False,
+        "instagram": True,
+        "address": False,
+        "referral_source": True,
+        "preferences": True,
+        "allergies": True,
+    }
+    raw_fields = raw.get("fields") if isinstance(raw.get("fields"), dict) else {}
+    fields = {k: bool(raw_fields.get(k, v)) for k, v in default_fields.items()}
+    raw_q = raw.get("customQuestions")
+    questions = (
+        [str(q).strip()[:120] for q in raw_q if str(q).strip()][:8]
+        if isinstance(raw_q, list)
+        else [
+            "Qual bebida prefere durante o atendimento?",
+            "Alguma preferência especial de corte, estilo ou produto?",
+        ]
+    )
+    return {
+        "askInApp": raw.get("askInApp", True) is not False,
+        "fields": fields,
+        "customQuestions": questions,
+    }
+
+
 def customer_dict(c: Customer) -> dict:
     return {
         "id": str(c.id),
@@ -33,6 +62,18 @@ def customer_dict(c: Customer) -> dict:
         "total_visits": c.total_visits,
         "rewards_available": c.rewards_available,
         "rewards_redeemed": c.rewards_redeemed,
+        "birth_date": c.birth_date,
+        "cpf": c.cpf,
+        "instagram": c.instagram,
+        "address": c.address,
+        "referral_source": c.referral_source,
+        "preferences": c.preferences,
+        "allergies": c.allergies,
+        "extra_answers": c.extra_answers or {},
+        "profile_requested": c.profile_requested,
+        "profile_completed": c.profile_completed,
+        "is_active": c.is_active,
+        "notes": c.notes,
         "last_visit_at": c.last_visit_at.isoformat() if c.last_visit_at else None,
         "created_at": c.created_at.isoformat(),
     }

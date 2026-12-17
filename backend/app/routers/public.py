@@ -15,12 +15,14 @@ from app.core.security import (
 from app.models.models import Booking, Customer, Tenant
 from app.schemas import (
     CustomerLoginIn,
+    CustomerProfileSelfIn,
     CustomerRegisterIn,
     CustomerRescheduleIn,
     PublicBookingIn,
 )
-from app.services.loyalty import customer_dict, get_loyalty_cfg, normalize_phone
+from app.services.loyalty import customer_dict, get_customer_fields_cfg, get_loyalty_cfg, normalize_phone
 from app.services.slots import compute_slots, wa_clean
+from app.services.staff import resolve_staff_for_pro
 
 router = APIRouter(prefix="/api/v1/public", tags=["public"])
 
@@ -103,6 +105,7 @@ async def get_public_app(slug: str, db: AsyncSession = Depends(get_db)):
         "name": tenant.name,
         "niche": tenant.niche,
         "config": tenant.published_config,
+        "customer_fields": get_customer_fields_cfg(tenant.published_config),
     }
 
 
@@ -186,12 +189,15 @@ async def login_customer(
     cust = res.scalar_one_or_none()
     if not cust or not verify_password(payload.password, cust.password_hash):
         raise HTTPException(status_code=401, detail="WhatsApp ou senha incorretos.")
+    if not cust.is_active:
+        raise HTTPException(status_code=403, detail="Cadastro temporariamente bloqueado pelo estabelecimento.")
 
     tok = create_customer_token(cust.id, tenant.id)
     return {
         "access_token": tok,
         "customer": customer_dict(cust),
         "loyalty": get_loyalty_cfg(tenant.published_config),
+        "customer_fields": get_customer_fields_cfg(tenant.published_config),
     }
 
 
@@ -206,6 +212,8 @@ async def _require_customer(slug: str, authorization: str | None, db: AsyncSessi
     cust = res.scalar_one_or_none()
     if not cust:
         raise HTTPException(status_code=401, detail="Cliente não encontrado.")
+    if not cust.is_active:
+        raise HTTPException(status_code=403, detail="Cadastro temporariamente bloqueado pelo estabelecimento.")
     return tenant, cust
 
 
@@ -225,6 +233,7 @@ async def get_customer_me(
     return {
         "customer": customer_dict(cust),
         "loyalty": get_loyalty_cfg(tenant.published_config),
+        "customer_fields": get_customer_fields_cfg(tenant.published_config),
         "bookings": [
             {
                 "id": str(b.id),
@@ -245,6 +254,41 @@ async def get_customer_me(
             for b in rows
         ],
     }
+
+
+@router.put("/{slug}/customers/profile")
+async def update_customer_self_profile(
+    slug: str,
+    payload: CustomerProfileSelfIn,
+    authorization: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    _, cust = await _require_customer(slug, authorization, db)
+    if payload.name is not None:
+        cust.name = payload.name.strip()
+    if payload.email is not None:
+        cust.email = payload.email.strip()
+    if payload.birth_date is not None:
+        cust.birth_date = payload.birth_date.strip()
+    if payload.cpf is not None:
+        cust.cpf = payload.cpf.strip()
+    if payload.instagram is not None:
+        cust.instagram = payload.instagram.strip()
+    if payload.address is not None:
+        cust.address = payload.address.strip()
+    if payload.referral_source is not None:
+        cust.referral_source = payload.referral_source.strip()
+    if payload.preferences is not None:
+        cust.preferences = payload.preferences.strip()
+    if payload.allergies is not None:
+        cust.allergies = payload.allergies.strip()
+    if payload.extra_answers is not None:
+        cust.extra_answers = payload.extra_answers
+    cust.profile_completed = True
+    cust.profile_requested = False
+    await db.commit()
+    await db.refresh(cust)
+    return {"customer": customer_dict(cust)}
 
 
 @router.post("/{slug}/bookings", status_code=201)
@@ -334,10 +378,16 @@ async def create_public_booking(
             discount = subtotal * (float(cpn.get("off") or 0) / 100.0)
     total = round(max(0.0, subtotal - discount), 2)
 
+    staff_obj = await resolve_staff_for_pro(db, tenant, payload.pro_id)
     team_map = {str(t.get("id")): t for t in (cfg.get("team") or []) if t.get("id")}
     pro_name = "Sem preferência"
-    if payload.pro_id != "any" and payload.pro_id in team_map:
+    if staff_obj:
+        pro_name = staff_obj.name
+    elif payload.pro_id != "any" and payload.pro_id in team_map:
         pro_name = str(team_map[payload.pro_id].get("name") or "Equipe")
+
+    comm_pct = float(staff_obj.commission_pct or 0) if staff_obj else 0.0
+    comm_amount = round(total * comm_pct / 100.0, 2) if staff_obj else 0.0
 
     code = f"#AG{random.randint(1000, 9999)}"
     channel = "WhatsApp" if payload.channel == "WhatsApp" else "App"
@@ -360,6 +410,10 @@ async def create_public_booking(
         duration_min=dur,
         pro_id=payload.pro_id,
         pro_name=pro_name,
+        staff_id=staff_obj.id if staff_obj else None,
+        commission_pct=comm_pct,
+        commission_amount=comm_amount,
+        commission_status="Pendente",
         services_snapshot=snapshot,
         services_text=services_text,
         total=total,
@@ -453,11 +507,21 @@ async def reschedule_customer_booking(
     bk.booking_date = payload.booking_date
     bk.booking_time = payload.booking_time
     bk.pro_id = new_pro_id
+    staff_obj = await resolve_staff_for_pro(db, tenant, new_pro_id)
     team_map = {str(t.get("id")): t for t in (cfg.get("team") or []) if t.get("id")}
-    if new_pro_id != "any" and new_pro_id in team_map:
+    if staff_obj:
+        bk.staff_id = staff_obj.id
+        bk.pro_name = staff_obj.name
+        bk.commission_pct = float(staff_obj.commission_pct or 0)
+        bk.commission_amount = round(float(bk.total or 0) * bk.commission_pct / 100.0, 2)
+    elif new_pro_id != "any" and new_pro_id in team_map:
+        bk.staff_id = None
         bk.pro_name = str(team_map[new_pro_id].get("name") or "Equipe")
     elif new_pro_id == "any":
+        bk.staff_id = None
         bk.pro_name = "Sem preferência"
+        bk.commission_pct = 0.0
+        bk.commission_amount = 0.0
     bk.customer_id = cust.id
 
     await db.commit()

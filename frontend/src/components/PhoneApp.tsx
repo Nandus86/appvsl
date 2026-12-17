@@ -3,7 +3,7 @@ import { api } from '../lib/api';
 import { artSvg } from '../lib/artSvg';
 import { ic } from '../lib/icons';
 import { BLOCK_TYPES } from '../lib/presets';
-import type { AppConfig, BlockItem, BookingRecord, CustomerProfile, LoyaltyConfig, ServiceItem, TeamMember } from '../lib/types';
+import type { AppConfig, BlockItem, BookingRecord, CustomerFieldsConfig, CustomerProfile, LoyaltyConfig, ServiceItem, TeamMember } from '../lib/types';
 import { fmtDate, fmtDur, money, waClean, waUrl } from '../lib/utils';
 
 interface PhoneAppProps {
@@ -83,6 +83,31 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
   const [authForm, setAuthForm] = useState({ name: '', phone: '', password: '', email: '' });
   const [authBusy, setAuthBusy] = useState(false);
+  const [liveCustFields, setLiveCustFields] = useState<CustomerFieldsConfig | null>(null);
+  const [profileForm, setProfileForm] = useState<{
+    name: string;
+    email: string;
+    birth_date: string;
+    cpf: string;
+    instagram: string;
+    address: string;
+    referral_source: string;
+    preferences: string;
+    allergies: string;
+    extra_answers: Record<string, string>;
+  }>({
+    name: '',
+    email: '',
+    birth_date: '',
+    cpf: '',
+    instagram: '',
+    address: '',
+    referral_source: '',
+    preferences: '',
+    allergies: '',
+    extra_answers: {},
+  });
+  const [profileBusy, setProfileBusy] = useState(false);
   const [custPassword, setCustPassword] = useState('');
   const [useReward, setUseReward] = useState(false);
   const [resched, setResched] = useState<{ b: BookingRecord; date: string; time: string; proId: string; slots: Array<{ time: string; busy: boolean }>; loading: boolean; busy: boolean } | null>(null);
@@ -225,11 +250,12 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
   const hydrateCustomer = async (tok: string) => {
     if (mode !== 'live' || !slug || !tok) return;
     try {
-      const res = await api<{ customer: CustomerProfile; loyalty: LoyaltyConfig; bookings: BookingRecord[] }>(
+      const res = await api<{ customer: CustomerProfile; loyalty: LoyaltyConfig; customer_fields?: CustomerFieldsConfig; bookings: BookingRecord[] }>(
         `/api/v1/public/${slug}/customers/me`,
         { headers: { Authorization: `Bearer ${tok}` } },
       );
       setCustomer(res.customer);
+      if (res.customer_fields) setLiveCustFields(res.customer_fields);
       setLiveBookings(res.bookings);
       setForm((f) => ({
         ...f,
@@ -316,6 +342,39 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
     stampsNeeded: Math.max(2, +(A.loyalty?.stampsNeeded || 5)),
     rewardTitle: A.loyalty?.rewardTitle || '50% OFF no próximo serviço',
     rewardPct: Math.max(5, Math.min(100, +(A.loyalty?.rewardPct || 50))),
+  };
+  const custFieldsSrc = liveCustFields || A.customerFields;
+  const custFieldsCfg: CustomerFieldsConfig = {
+    askInApp: Boolean(custFieldsSrc?.askInApp),
+    fields: {
+      birth_date: Boolean(custFieldsSrc?.fields?.birth_date),
+      cpf: Boolean(custFieldsSrc?.fields?.cpf),
+      instagram: Boolean(custFieldsSrc?.fields?.instagram),
+      address: Boolean(custFieldsSrc?.fields?.address),
+      referral_source: Boolean(custFieldsSrc?.fields?.referral_source),
+      preferences: custFieldsSrc?.fields?.preferences !== false,
+      allergies: Boolean(custFieldsSrc?.fields?.allergies),
+    },
+    customQuestions: Array.isArray(custFieldsSrc?.customQuestions) ? custFieldsSrc!.customQuestions : [],
+  };
+  const openProfileView = (c: CustomerProfile | null = customer) => {
+    if (!c) {
+      setView({ t: 'auth' });
+      return;
+    }
+    setProfileForm({
+      name: c.name || '',
+      email: c.email || '',
+      birth_date: c.birth_date || '',
+      cpf: c.cpf || '',
+      instagram: c.instagram || '',
+      address: c.address || '',
+      referral_source: c.referral_source || '',
+      preferences: c.preferences || '',
+      allergies: c.allergies || '',
+      extra_answers: { ...(c.extra_answers || {}) },
+    });
+    setView({ t: 'profile' });
   };
   const bagProds = bag.map((id) => services.find((s) => s.id === id)).filter(Boolean) as ServiceItem[];
   const bagSub = bagProds.reduce((s, p) => s + (+p.price || 0), 0);
@@ -902,6 +961,126 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
       );
     }
 
+    if (view?.t === 'profile') {
+      if (!customer) {
+        return (
+          <div className="bk">
+            <div className="sh"><h2>Meus dados</h2></div>
+            <p className="cap">Entre com seu WhatsApp para completar seu perfil e preferências.</p>
+            <button className="btn" onClick={() => setView({ t: 'auth' })}>Entrar ou criar conta</button>
+          </div>
+        );
+      }
+      const fCfg = custFieldsCfg.fields;
+      const saveProfile = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (mode !== 'live' || !slug || !custToken) {
+          showToast('Prévia: dados validados');
+          setView(null);
+          return;
+        }
+        setProfileBusy(true);
+        try {
+          const res = await api<{ customer: CustomerProfile }>(`/api/v1/public/${slug}/customers/profile`, {
+            method: 'PUT',
+            headers: { Authorization: `Bearer ${custToken}` },
+            body: JSON.stringify(profileForm),
+          });
+          setCustomer(res.customer);
+          setView(null);
+          showToast('Dados e preferências salvos!');
+        } catch (ex: any) {
+          showToast(ex?.message || 'Erro ao salvar perfil');
+        } finally {
+          setProfileBusy(false);
+        }
+      };
+      return (
+        <div className="bk">
+          <div className="sh"><h2>Meus dados &amp; preferências</h2></div>
+          <p className="cap" style={{ marginTop: 0 }}>
+            Preencha suas preferências para que {A.name} prepare seu atendimento do seu jeito.
+          </p>
+          <form className="authbox" onSubmit={saveProfile}>
+            <span className="lb" style={{ marginTop: 4 }}>Nome completo</span>
+            <input required value={profileForm.name} onChange={(e) => setProfileForm((p) => ({ ...p, name: e.target.value }))} />
+
+            <span className="lb" style={{ marginTop: 10 }}>E-mail</span>
+            <input type="email" value={profileForm.email} onChange={(e) => setProfileForm((p) => ({ ...p, email: e.target.value }))} placeholder="voce@email.com" />
+
+            {(fCfg.birth_date || profileForm.birth_date) ? (
+              <>
+                <span className="lb" style={{ marginTop: 10 }}>Data de nascimento</span>
+                <input type="date" value={profileForm.birth_date} onChange={(e) => setProfileForm((p) => ({ ...p, birth_date: e.target.value }))} />
+              </>
+            ) : null}
+
+            {(fCfg.cpf || profileForm.cpf) ? (
+              <>
+                <span className="lb" style={{ marginTop: 10 }}>CPF</span>
+                <input value={profileForm.cpf} onChange={(e) => setProfileForm((p) => ({ ...p, cpf: e.target.value }))} placeholder="000.000.000-00" />
+              </>
+            ) : null}
+
+            {(fCfg.instagram || profileForm.instagram) ? (
+              <>
+                <span className="lb" style={{ marginTop: 10 }}>Instagram</span>
+                <input value={profileForm.instagram} onChange={(e) => setProfileForm((p) => ({ ...p, instagram: e.target.value }))} placeholder="@seuinstagram" />
+              </>
+            ) : null}
+
+            {(fCfg.address || profileForm.address) ? (
+              <>
+                <span className="lb" style={{ marginTop: 10 }}>Endereço</span>
+                <input value={profileForm.address} onChange={(e) => setProfileForm((p) => ({ ...p, address: e.target.value }))} placeholder="Rua, número, bairro" />
+              </>
+            ) : null}
+
+            {(fCfg.referral_source || profileForm.referral_source) ? (
+              <>
+                <span className="lb" style={{ marginTop: 10 }}>Como conheceu {A.name}?</span>
+                <input value={profileForm.referral_source} onChange={(e) => setProfileForm((p) => ({ ...p, referral_source: e.target.value }))} placeholder="Instagram, indicação, Google…" />
+              </>
+            ) : null}
+
+            {(fCfg.preferences || profileForm.preferences) ? (
+              <>
+                <span className="lb" style={{ marginTop: 10 }}>Preferências de atendimento</span>
+                <textarea rows={2} value={profileForm.preferences} onChange={(e) => setProfileForm((p) => ({ ...p, preferences: e.target.value }))} placeholder="Ex: café sem açúcar, corte mais curto dos lados, música baixa…" />
+              </>
+            ) : null}
+
+            {(fCfg.allergies || profileForm.allergies) ? (
+              <>
+                <span className="lb" style={{ marginTop: 10 }}>Alergias ou observações importantes</span>
+                <textarea rows={2} value={profileForm.allergies} onChange={(e) => setProfileForm((p) => ({ ...p, allergies: e.target.value }))} placeholder="Ex: sensibilidade a amônia, alergia a látex…" />
+              </>
+            ) : null}
+
+            {custFieldsCfg.customQuestions.map((q) => (
+              <React.Fragment key={q}>
+                <span className="lb" style={{ marginTop: 10 }}>{q}</span>
+                <input
+                  value={profileForm.extra_answers[q] || ''}
+                  onChange={(e) =>
+                    setProfileForm((p) => ({
+                      ...p,
+                      extra_answers: { ...p.extra_answers, [q]: e.target.value },
+                    }))
+                  }
+                  placeholder="Sua resposta"
+                />
+              </React.Fragment>
+            ))}
+
+            <button className="btn" style={{ marginTop: 14 }} disabled={profileBusy}>
+              {profileBusy ? 'Salvando…' : 'Salvar meus dados'}
+            </button>
+          </form>
+        </div>
+      );
+    }
+
     if (view?.t === 'reschedule' && resched) {
       const rSlots = mode === 'live' ? resched.slots : previewSlots;
       const confirmResched = async () => {
@@ -1194,10 +1373,23 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
             </div>
           ) : null}
 
+          {mode === 'live' && customer && (customer.profile_requested || (custFieldsCfg.askInApp && !customer.profile_completed)) ? (
+            <div className="loy" style={{ marginTop: 8 }}>
+              <h3>Complete seu cadastro</h3>
+              <p>A equipe pediu seus dados adicionais e preferências para personalizar seu atendimento.</p>
+              <button className="hcta" style={{ marginTop: 6 }} onClick={() => openProfileView(customer)}>
+                Preencher preferências
+              </button>
+            </div>
+          ) : null}
+
           <div className="sh">
             <h2>Meus horários</h2>
             {mode === 'live' && customer ? (
-              <button style={{ color: 'var(--hc)', fontSize: 12.5, fontWeight: 600 }} onClick={() => { if (custTokenKey) localStorage.removeItem(custTokenKey); setCustToken(''); setCustomer(null); }}>Sair</button>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                <button style={{ color: 'var(--hc)', fontSize: 12.5, fontWeight: 600 }} onClick={() => openProfileView(customer)}>Meus dados</button>
+                <button style={{ color: 'var(--hc)', fontSize: 12.5, fontWeight: 600 }} onClick={() => { if (custTokenKey) localStorage.removeItem(custTokenKey); setCustToken(''); setCustomer(null); }}>Sair</button>
+              </div>
             ) : null}
           </div>
           {list.length ? list.map((b) => {
@@ -1268,6 +1460,13 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
               <Ic name="chev" size={16} />
             </button>
           ) : null}
+          {mode === 'live' && customer ? (
+            <button className="mn" onClick={() => openProfileView(customer)}>
+              <i><Ic name="text" size={17} /></i>
+              <span>Meus dados e preferências{customer.profile_requested ? ' (solicitado)' : ''}</span>
+              <Ic name="chev" size={16} />
+            </button>
+          ) : null}
           {(A.blocks || []).filter((b) => b.on && b.type !== 'hero').map((b) => (
             <button key={b.id} className="mn" onClick={() => setView({ t: 'blk', id: b.id })}>
               <i><Ic name={BLOCK_TYPES[b.type]?.i || 'chev'} size={17} /></i>
@@ -1291,7 +1490,7 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
     return (A.blocks || []).filter((b) => b.on).map(renderBlock);
   };
 
-  const titleMap: Record<string, string> = { serv: 'Serviço', done: 'Agendamento', wa: 'WhatsApp', auth: 'Minha conta', reschedule: 'Reagendar' };
+  const titleMap: Record<string, string> = { serv: 'Serviço', done: 'Agendamento', wa: 'WhatsApp', auth: 'Minha conta', reschedule: 'Reagendar', profile: 'Meus dados' };
   const headerTitle = view
     ? (view.t === 'blk' ? ((A.blocks || []).find((x) => x.id === view.id)?.title || '') : titleMap[view.t] || A.name)
     : A.name;

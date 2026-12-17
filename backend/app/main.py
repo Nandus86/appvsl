@@ -36,6 +36,35 @@ async def _init_db() -> None:
                 await conn.execute(
                     text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS loyalty_redeemed BOOLEAN NOT NULL DEFAULT FALSE")
                 )
+                await conn.execute(
+                    text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS staff_id UUID REFERENCES staff_members(id) ON DELETE SET NULL")
+                )
+                await conn.execute(
+                    text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS commission_pct DOUBLE PRECISION NOT NULL DEFAULT 0")
+                )
+                await conn.execute(
+                    text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS commission_amount DOUBLE PRECISION NOT NULL DEFAULT 0")
+                )
+                await conn.execute(
+                    text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS commission_status VARCHAR(24) NOT NULL DEFAULT 'Pendente'")
+                )
+                await conn.execute(
+                    text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS commission_paid_at TIMESTAMPTZ")
+                )
+                for stmt in (
+                    "ALTER TABLE customers ADD COLUMN IF NOT EXISTS birth_date VARCHAR(10) NOT NULL DEFAULT ''",
+                    "ALTER TABLE customers ADD COLUMN IF NOT EXISTS cpf VARCHAR(20) NOT NULL DEFAULT ''",
+                    "ALTER TABLE customers ADD COLUMN IF NOT EXISTS instagram VARCHAR(80) NOT NULL DEFAULT ''",
+                    "ALTER TABLE customers ADD COLUMN IF NOT EXISTS address VARCHAR(255) NOT NULL DEFAULT ''",
+                    "ALTER TABLE customers ADD COLUMN IF NOT EXISTS referral_source VARCHAR(80) NOT NULL DEFAULT ''",
+                    "ALTER TABLE customers ADD COLUMN IF NOT EXISTS preferences TEXT NOT NULL DEFAULT ''",
+                    "ALTER TABLE customers ADD COLUMN IF NOT EXISTS allergies TEXT NOT NULL DEFAULT ''",
+                    "ALTER TABLE customers ADD COLUMN IF NOT EXISTS extra_answers JSONB NOT NULL DEFAULT '{}'::jsonb",
+                    "ALTER TABLE customers ADD COLUMN IF NOT EXISTS profile_requested BOOLEAN NOT NULL DEFAULT FALSE",
+                    "ALTER TABLE customers ADD COLUMN IF NOT EXISTS profile_completed BOOLEAN NOT NULL DEFAULT FALSE",
+                    "ALTER TABLE customers ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE",
+                ):
+                    await conn.execute(text(stmt))
             async with SessionLocal() as db:
                 email = settings.ADMIN_EMAIL.strip().lower()
                 res = await db.execute(select(User).where(User.email == email))

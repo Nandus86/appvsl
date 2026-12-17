@@ -10,10 +10,11 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.models.models import AuditLog, Tenant, User
+from app.models.models import AuditLog, StaffMember, Tenant, User
 from app.schemas import LoginIn, RegisterIn, TenantOut, UserOut
 from app.services.presets import build_initial_config
 from app.services.slots import normalize_slug, validate_slug
+from app.services.staff import staff_dict
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -130,26 +131,46 @@ async def login(payload: LoginIn, db: AsyncSession = Depends(get_db)):
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Conta desativada.")
 
-    t_res = await db.execute(
-        select(Tenant).where(Tenant.owner_id == user.id).order_by(Tenant.created_at.asc())
-    )
-    tenant = t_res.scalars().first()
+    staff_obj = None
+    if user.role == "staff":
+        s_res = await db.execute(select(StaffMember).where(StaffMember.user_id == user.id))
+        staff_obj = s_res.scalar_one_or_none()
+        if not staff_obj or not staff_obj.is_active:
+            raise HTTPException(status_code=403, detail="Acesso do funcionário desativado.")
+        t_res = await db.execute(select(Tenant).where(Tenant.id == staff_obj.tenant_id))
+        tenant = t_res.scalar_one_or_none()
+    else:
+        t_res = await db.execute(
+            select(Tenant).where(Tenant.owner_id == user.id).order_by(Tenant.created_at.asc())
+        )
+        tenant = t_res.scalars().first()
     token = create_access_token(user.id, user.role)
     return {
         "access_token": token,
         "token_type": "bearer",
         "user": _user_out(user),
         "tenant": _tenant_out(tenant) if tenant else None,
+        "staff": staff_dict(staff_obj, user.email) if staff_obj else None,
     }
 
 
 @router.get("/me")
 async def me(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    t_res = await db.execute(
-        select(Tenant).where(Tenant.owner_id == user.id).order_by(Tenant.created_at.asc())
-    )
-    tenant = t_res.scalars().first()
+    staff_obj = None
+    if user.role == "staff":
+        s_res = await db.execute(select(StaffMember).where(StaffMember.user_id == user.id))
+        staff_obj = s_res.scalar_one_or_none()
+        if not staff_obj or not staff_obj.is_active:
+            raise HTTPException(status_code=403, detail="Acesso do funcionário desativado.")
+        t_res = await db.execute(select(Tenant).where(Tenant.id == staff_obj.tenant_id))
+        tenant = t_res.scalar_one_or_none()
+    else:
+        t_res = await db.execute(
+            select(Tenant).where(Tenant.owner_id == user.id).order_by(Tenant.created_at.asc())
+        )
+        tenant = t_res.scalars().first()
     return {
         "user": _user_out(user),
         "tenant": _tenant_out(tenant) if tenant else None,
+        "staff": staff_dict(staff_obj, user.email) if staff_obj else None,
     }

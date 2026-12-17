@@ -2,10 +2,10 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, setToken } from '../lib/api';
 import { PRESET_META } from '../lib/presets';
-import type { NicheKey, Tenant, User } from '../lib/types';
+import type { NicheKey, StaffAccount, Tenant, User } from '../lib/types';
 import { slugify } from '../lib/utils';
 
-export function LoginPage({ onAuth }: { onAuth: (u: User, t: Tenant | null) => void }) {
+export function LoginPage({ onAuth }: { onAuth: (u: User, t: Tenant | null, s?: StaffAccount | null) => void }) {
   const nav = useNavigate();
   const [params] = useSearchParams();
   const [email, setEmail] = useState('');
@@ -18,14 +18,14 @@ export function LoginPage({ onAuth }: { onAuth: (u: User, t: Tenant | null) => v
     setErr('');
     setBusy(true);
     try {
-      const res = await api<{ access_token: string; user: User; tenant: Tenant | null }>('/api/v1/auth/login', {
+      const res = await api<{ access_token: string; user: User; tenant: Tenant | null; staff?: StaffAccount | null }>('/api/v1/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
       setToken(res.access_token);
-      onAuth(res.user, res.tenant);
+      onAuth(res.user, res.tenant, res.staff || null);
       const next = params.get('next');
-      if (next && next.startsWith('/')) {
+      if (next && next.startsWith('/') && !(res.user.role === 'staff' && next.startsWith('/editor'))) {
         nav(next);
       } else {
         nav(res.user.role === 'superadmin' && !res.tenant ? '/admin' : '/painel');
@@ -62,7 +62,7 @@ export function LoginPage({ onAuth }: { onAuth: (u: User, t: Tenant | null) => v
   );
 }
 
-export function RegisterPage({ onAuth }: { onAuth: (u: User, t: Tenant | null) => void }) {
+export function RegisterPage({ onAuth }: { onAuth: (u: User, t: Tenant | null, s?: StaffAccount | null) => void }) {
   const nav = useNavigate();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');

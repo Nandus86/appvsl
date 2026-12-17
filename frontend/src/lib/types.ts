@@ -75,6 +75,7 @@ export interface AppConfig {
     card: boolean;
   };
   loyalty?: LoyaltyConfig;
+  customerFields?: CustomerFieldsConfig;
   services: ServiceItem[];
   team: TeamMember[];
   coupons: CouponItem[];
@@ -88,6 +89,20 @@ export interface LoyaltyConfig {
   rewardPct: number;
 }
 
+export interface CustomerFieldsConfig {
+  askInApp: boolean;
+  fields: {
+    birth_date: boolean;
+    cpf: boolean;
+    instagram: boolean;
+    address: boolean;
+    referral_source: boolean;
+    preferences: boolean;
+    allergies: boolean;
+  };
+  customQuestions: string[];
+}
+
 export interface CustomerProfile {
   id: string;
   name: string;
@@ -98,6 +113,18 @@ export interface CustomerProfile {
   rewards_available: number;
   rewards_redeemed: number;
   last_visit_at?: string | null;
+  birth_date?: string;
+  cpf?: string;
+  instagram?: string;
+  address?: string;
+  referral_source?: string;
+  preferences?: string;
+  allergies?: string;
+  extra_answers?: Record<string, string>;
+  notes?: string;
+  profile_requested?: boolean;
+  profile_completed?: boolean;
+  is_active?: boolean;
   created_at?: string;
 }
 
@@ -106,9 +133,46 @@ export interface User {
   email: string;
   name: string;
   phone: string;
-  role: 'superadmin' | 'owner';
+  role: 'superadmin' | 'owner' | 'staff';
   is_active: boolean;
   created_at: string;
+}
+
+export interface StaffAccount {
+  id: string;
+  tenant_id: string;
+  user_id?: string | null;
+  team_key?: string;
+  name: string;
+  role_title: string;
+  phone: string;
+  email: string;
+  color: string;
+  commission_pct: number;
+  is_active: boolean;
+  notes?: string;
+  has_login?: boolean;
+  bookings_count?: number;
+  revenue_total?: number;
+  commission_pending?: number;
+  commission_paid?: number;
+  created_at?: string;
+}
+
+export interface FinancialTx {
+  id: string;
+  tenant_id: string;
+  tx_type: 'entrada' | 'saida';
+  category: string;
+  description: string;
+  amount: number;
+  payment_method: string;
+  status: 'Pago' | 'Pendente';
+  tx_date: string;
+  staff_id?: string | null;
+  staff_name?: string;
+  booking_id?: string | null;
+  created_at?: string;
 }
 
 export interface Tenant {
@@ -150,6 +214,11 @@ export interface BookingRecord {
   payment_method?: string;
   payment_status?: 'Pendente' | 'Pago';
   paid_amount?: number;
+  staff_id?: string | null;
+  commission_pct?: number;
+  commission_amount?: number;
+  commission_status?: 'Pendente' | 'Pago' | 'Isento';
+  commission_paid_at?: string | null;
   channel: string;
   status: string;
   created_at?: string;

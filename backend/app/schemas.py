@@ -105,6 +105,114 @@ class CustomerStampAdjustIn(BaseModel):
     delta_rewards: int = Field(default=0, ge=-5, le=10)
 
 
+class StaffCreateIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    role_title: str = Field(default="Especialista", max_length=120)
+    phone: str = Field(default="", max_length=40)
+    email: str = Field(default="", max_length=255)
+    color: str = Field(default="#6c5ce7", max_length=16)
+    commission_pct: float = Field(default=40.0, ge=0, le=100)
+    is_active: bool = True
+    notes: str = Field(default="", max_length=500)
+    create_login: bool = False
+    password: str = Field(default="", max_length=100)
+
+
+class StaffPatchIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    role_title: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=255)
+    color: str | None = Field(default=None, max_length=16)
+    commission_pct: float | None = Field(default=None, ge=0, le=100)
+    is_active: bool | None = None
+    notes: str | None = Field(default=None, max_length=500)
+    create_login: bool = False
+    new_password: str = Field(default="", max_length=100)
+
+
+class SettleCommissionsIn(BaseModel):
+    date_from: str = Field(default="", max_length=10)
+    date_to: str = Field(default="", max_length=10)
+    record_expense: bool = True
+    payment_method: str = Field(default="pix", max_length=32)
+
+
+class FinancialTxIn(BaseModel):
+    tx_type: str = Field(..., pattern=r"^(entrada|saida)$")
+    category: str = Field(default="Outros", max_length=64)
+    description: str = Field(..., min_length=2, max_length=255)
+    amount: float = Field(..., gt=0)
+    payment_method: str = Field(default="pix", max_length=32)
+    status: str = Field(default="Pago", pattern=r"^(Pago|Pendente)$")
+    tx_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    staff_id: str = Field(default="", max_length=64)
+
+
+class FinancialTxPatchIn(BaseModel):
+    status: str | None = Field(default=None, pattern=r"^(Pago|Pendente)$")
+    amount: float | None = Field(default=None, gt=0)
+    category: str | None = Field(default=None, max_length=64)
+    description: str | None = Field(default=None, max_length=255)
+    payment_method: str | None = Field(default=None, max_length=32)
+    tx_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class CustomerFieldsConfigIn(BaseModel):
+    askInApp: bool = True
+    fields: dict[str, bool] = Field(default_factory=dict)
+    customQuestions: list[str] = Field(default_factory=list)
+
+
+class AdminCustomerCreateIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    phone: str = Field(..., min_length=8, max_length=40)
+    email: str = Field(default="", max_length=255)
+    password: str = Field(default="", max_length=100)
+    birth_date: str = Field(default="", max_length=10)
+    cpf: str = Field(default="", max_length=20)
+    instagram: str = Field(default="", max_length=80)
+    address: str = Field(default="", max_length=255)
+    referral_source: str = Field(default="", max_length=80)
+    preferences: str = Field(default="", max_length=1000)
+    allergies: str = Field(default="", max_length=1000)
+    extra_answers: dict[str, str] = Field(default_factory=dict)
+    notes: str = Field(default="", max_length=1000)
+    profile_requested: bool = False
+
+
+class AdminCustomerPatchIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    phone: str | None = Field(default=None, min_length=8, max_length=40)
+    email: str | None = Field(default=None, max_length=255)
+    birth_date: str | None = Field(default=None, max_length=10)
+    cpf: str | None = Field(default=None, max_length=20)
+    instagram: str | None = Field(default=None, max_length=80)
+    address: str | None = Field(default=None, max_length=255)
+    referral_source: str | None = Field(default=None, max_length=80)
+    preferences: str | None = Field(default=None, max_length=1000)
+    allergies: str | None = Field(default=None, max_length=1000)
+    extra_answers: dict[str, str] | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+    profile_requested: bool | None = None
+    profile_completed: bool | None = None
+    is_active: bool | None = None
+    new_password: str = Field(default="", max_length=100)
+
+
+class CustomerProfileSelfIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    email: str | None = Field(default=None, max_length=255)
+    birth_date: str | None = Field(default=None, max_length=10)
+    cpf: str | None = Field(default=None, max_length=20)
+    instagram: str | None = Field(default=None, max_length=80)
+    address: str | None = Field(default=None, max_length=255)
+    referral_source: str | None = Field(default=None, max_length=80)
+    preferences: str | None = Field(default=None, max_length=1000)
+    allergies: str | None = Field(default=None, max_length=1000)
+    extra_answers: dict[str, str] | None = None
+
+
 class BookingStatusIn(BaseModel):
     status: str | None = Field(default=None, pattern=r"^(Confirmado|Pendente|Concluído|Cancelado)$")
     payment_status: str | None = Field(default=None, pattern=r"^(Pendente|Pago)$")
@@ -115,6 +223,10 @@ class BookingStatusIn(BaseModel):
     booking_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
     pro_id: str | None = Field(default=None, max_length=64)
     pro_name: str | None = Field(default=None, max_length=120)
+    staff_id: str | None = Field(default=None, max_length=64)
+    commission_pct: float | None = Field(default=None, ge=0, le=100)
+    commission_amount: float | None = Field(default=None, ge=0)
+    commission_status: str | None = Field(default=None, pattern=r"^(Pendente|Pago)$")
     note: str | None = Field(default=None, max_length=500)
 
 
@@ -126,6 +238,8 @@ class ManualBookingIn(BaseModel):
     booking_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")
     pro_id: str = Field(default="any", max_length=64)
     pro_name: str = Field(default="", max_length=120)
+    staff_id: str | None = Field(default=None, max_length=64)
+    commission_pct: float | None = Field(default=None, ge=0, le=100)
     service_ids: list[str] = Field(default_factory=list)
     custom_service: str = Field(default="", max_length=200)
     duration_min: int | None = Field(default=None, ge=5, le=720)

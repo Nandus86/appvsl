@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { PhoneApp } from '../components/PhoneApp';
 import { api, ApiError } from '../lib/api';
-import type { AppConfig } from '../lib/types';
+import type { AppConfig, CustomerFieldsConfig } from '../lib/types';
 
 export function PublicAppPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -14,9 +14,12 @@ export function PublicAppPage() {
     if (!slug) return;
     setLoading(true);
     setErr(null);
-    api<{ name: string; config: AppConfig }>(`/api/v1/public/${encodeURIComponent(slug)}`)
+    api<{ name: string; config: AppConfig; customer_fields?: CustomerFieldsConfig }>(`/api/v1/public/${encodeURIComponent(slug)}`)
       .then((res) => {
-        setConfig(res.config);
+        setConfig({
+          ...res.config,
+          customerFields: res.customer_fields || res.config?.customerFields,
+        });
         document.title = res.config?.name || res.name || 'AgendApp';
         let meta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
         if (!meta) {

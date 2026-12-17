@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, setToken } from '../lib/api';
 import { ic } from '../lib/icons';
-import type { BookingRecord, Tenant, User } from '../lib/types';
+import type { BookingRecord, CustomerProfile, LoyaltyConfig, Tenant, User } from '../lib/types';
 import { fmtDate, fmtDur, money, waUrl } from '../lib/utils';
 
 interface SummaryData {
@@ -77,6 +77,14 @@ export function TenantAdminPage({
 
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [summary, setSummary] = useState<SummaryData | null>(null);
+  const [regCustomers, setRegCustomers] = useState<CustomerProfile[]>([]);
+  const [loyalty, setLoyalty] = useState<LoyaltyConfig>({
+    enabled: cfg.loyalty?.enabled !== false,
+    stampsNeeded: cfg.loyalty?.stampsNeeded || 5,
+    rewardTitle: cfg.loyalty?.rewardTitle || '50% OFF no próximo serviço',
+    rewardPct: cfg.loyalty?.rewardPct || 50,
+  });
+  const [loySaving, setLoySaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState('');
 
@@ -139,12 +147,15 @@ export function TenantAdminPage({
       if (dateFrom) sumQs.set('date_from', dateFrom);
       if (dateTo) sumQs.set('date_to', dateTo);
 
-      const [bks, sum] = await Promise.all([
+      const [bks, sum, custRes] = await Promise.all([
         api<BookingRecord[]>(`/api/v1/me/bookings?${qs.toString()}`),
         api<SummaryData>(`/api/v1/me/summary?${sumQs.toString()}`),
+        api<{ loyalty: LoyaltyConfig; customers: CustomerProfile[] }>('/api/v1/me/customers'),
       ]);
       setBookings(bks);
       setSummary(sum);
+      setRegCustomers(custRes.customers);
+      setLoyalty(custRes.loyalty);
     } catch (ex: any) {
       flash(ex?.message || 'Erro ao carregar entradas');
     } finally {
@@ -545,26 +556,124 @@ export function TenantAdminPage({
 
       {tab === 'customers' ? (
         <div>
+          <div className="ord" style={{ marginBottom: 16 }}>
+            <header>
+              <b>Programa de Fidelidade (Cartão de Carimbos)</b>
+              <label className="sw2" style={{ border: 0, padding: 0, minHeight: 0, gap: 8 }}>
+                <span style={{ fontSize: 13 }}>{loyalty.enabled ? 'Ativo' : 'Desativado'}</span>
+                <input type="checkbox" checked={loyalty.enabled} onChange={(e) => setLoyalty({ ...loyalty, enabled: e.target.checked })} />
+              </label>
+            </header>
+            <div className="g3" style={{ marginTop: 10 }}>
+              <label className="f" style={{ marginTop: 0 }}>
+                <span>Carimbos p/ prêmio</span>
+                <input type="number" min={2} max={20} value={loyalty.stampsNeeded} onChange={(e) => setLoyalty({ ...loyalty, stampsNeeded: Math.max(2, +e.target.value || 5) })} />
+              </label>
+              <label className="f" style={{ marginTop: 0 }}>
+                <span>Desconto (%)</span>
+                <input type="number" min={5} max={100} value={loyalty.rewardPct} onChange={(e) => setLoyalty({ ...loyalty, rewardPct: Math.max(5, Math.min(100, +e.target.value || 50)) })} />
+              </label>
+              <label className="f" style={{ marginTop: 0 }}>
+                <span>Descrição do prêmio</span>
+                <input value={loyalty.rewardTitle} onChange={(e) => setLoyalty({ ...loyalty, rewardTitle: e.target.value })} />
+              </label>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, gap: 10, flexWrap: 'wrap' }}>
+              <small style={{ color: 'var(--mut)' }}>Ao marcar um atendimento como <b>Concluído</b>, o cliente cadastrado ganha +1 carimbo automaticamente.</small>
+              <button
+                className="bp"
+                disabled={loySaving}
+                onClick={async () => {
+                  setLoySaving(true);
+                  try {
+                    const saved = await api<LoyaltyConfig>('/api/v1/me/loyalty', { method: 'PUT', body: JSON.stringify(loyalty) });
+                    setLoyalty(saved);
+                    flash('Programa de fidelidade atualizado');
+                  } catch (ex: any) {
+                    flash(ex?.message || 'Erro ao salvar');
+                  } finally {
+                    setLoySaving(false);
+                  }
+                }}
+              >
+                {loySaving ? 'Salvando…' : 'Salvar fidelidade'}
+              </button>
+            </div>
+          </div>
+
           <div className="admbar">
             <input placeholder="Filtrar cliente por nome ou WhatsApp…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          {filteredCustomers.length ? filteredCustomers.map((c, idx) => {
-            const href = c.phone ? waUrl(c.phone, `Olá, ${c.name}! Aqui é da ${tenant.name}. `) : '';
-            return (
-              <div key={idx} className="admcard">
-                <div>
-                  <h3>{c.name} <span className="tag ch">{c.visits} visita{c.visits > 1 ? 's' : ''}</span></h3>
-                  <p>
-                    {c.phone || 'Sem telefone'} · Última visita: {fmtDate(c.last_date)} ({c.last_service})
-                  </p>
-                </div>
-                <div className="admacts">
-                  <strong style={{ marginRight: 6 }}>{money(c.total_spent)}</strong>
-                  {href ? <a className="bwa" href={href} target="_blank" rel="noopener noreferrer"><Ic name="wa" size={14} /> Chamar</a> : null}
-                </div>
-              </div>
-            );
-          }) : <div className="empty">Nenhum cliente cadastrado pelas entradas ainda.</div>}
+
+          {regCustomers.length ? (
+            <>
+              <p className="cap" style={{ marginTop: 0 }}>Clientes com conta &amp; fidelidade ({regCustomers.length})</p>
+              {regCustomers
+                .filter((c) => !search.trim() || c.name.toLowerCase().includes(search.toLowerCase()) || c.phone.toLowerCase().includes(search.toLowerCase()))
+                .map((c) => {
+                  const href = waUrl(
+                    c.phone,
+                    `Olá, ${c.name}! Aqui é da ${tenant.name}. Você está com ${c.stamps} de ${loyalty.stampsNeeded} carimbos no cartão fidelidade${c.rewards_available > 0 ? ` e já tem ${c.rewards_available} prêmio(s) disponível(is)!` : '.'}`,
+                  );
+                  return (
+                    <div key={c.id} className="admcard">
+                      <div>
+                        <h3>
+                          {c.name}
+                          <span className="tag ch">★ {c.stamps}/{loyalty.stampsNeeded}</span>
+                          {c.rewards_available > 0 ? <span className="tag ok">🎁 {c.rewards_available} prêmio(s)</span> : null}
+                        </h3>
+                        <p>
+                          {c.phone} · {c.total_visits} visita(s) concluída(s) · {c.rewards_redeemed} prêmio(s) resgatado(s)
+                        </p>
+                      </div>
+                      <div className="admacts">
+                        <button
+                          className="ok"
+                          onClick={async () => {
+                            try {
+                              await api(`/api/v1/me/customers/${c.id}/adjust`, { method: 'POST', body: JSON.stringify({ delta_stamps: 1, delta_rewards: 0 }) });
+                              flash(`+1 carimbo para ${c.name}`);
+                              loadData();
+                            } catch (ex: any) {
+                              flash(ex?.message || 'Erro');
+                            }
+                          }}
+                        >
+                          +1 Carimbo
+                        </button>
+                        {href ? <a className="bwa" href={href} target="_blank" rel="noopener noreferrer"><Ic name="wa" size={14} /> WhatsApp</a> : null}
+                      </div>
+                    </div>
+                  );
+                })}
+            </>
+          ) : null}
+
+          {filteredCustomers.length ? (
+            <>
+              <p className="cap">Histórico geral de atendimentos ({filteredCustomers.length})</p>
+              {filteredCustomers.map((c, idx) => {
+                const href = c.phone ? waUrl(c.phone, `Olá, ${c.name}! Aqui é da ${tenant.name}. `) : '';
+                return (
+                  <div key={idx} className="admcard">
+                    <div>
+                      <h3>{c.name} <span className="tag ch">{c.visits} visita{c.visits > 1 ? 's' : ''}</span></h3>
+                      <p>
+                        {c.phone || 'Sem telefone'} · Última visita: {fmtDate(c.last_date)} ({c.last_service})
+                      </p>
+                    </div>
+                    <div className="admacts">
+                      <strong style={{ marginRight: 6 }}>{money(c.total_spent)}</strong>
+                      {href ? <a className="bwa" href={href} target="_blank" rel="noopener noreferrer"><Ic name="wa" size={14} /> Chamar</a> : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </>
+          ) : !regCustomers.length ? (
+            <div className="empty">Nenhum cliente registrado ainda.</div>
+          ) : null}
         </div>
       ) : null}
 

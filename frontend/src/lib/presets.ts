@@ -43,6 +43,7 @@ export const PRESET_META: Record<NicheKey, { label: string; desc: string; app: A
       },
       schedule: { days: [2, 3, 4, 5, 6], open: '09:00', close: '20:30', step: 30 },
       pay: { local: true, pix: true, pixPct: 30, card: true },
+      loyalty: { enabled: true, stampsNeeded: 5, rewardTitle: '50% OFF no corte ou barba', rewardPct: 50 },
       services: [
         { id: 's1', name: 'Corte Degradê', cat: 'Cabelo', price: 65, old: null, dur: 40, art: 'corte', desc: 'Corte social ou fade na régua com acabamento na navalha e lavagem.' },
         { id: 's2', name: 'Barba na Toalha Quente', cat: 'Barba', price: 50, old: null, dur: 30, art: 'barba', desc: 'Modelagem completa com espuma aquecida, óleo essencial e pós-barba calmante.' },
@@ -95,6 +96,7 @@ export const PRESET_META: Record<NicheKey, { label: string; desc: string; app: A
       },
       schedule: { days: [2, 3, 4, 5, 6], open: '09:00', close: '19:00', step: 30 },
       pay: { local: true, pix: true, pixPct: 30, card: true },
+      loyalty: { enabled: true, stampsNeeded: 5, rewardTitle: 'Hidratação ou 50% OFF', rewardPct: 50 },
       services: [
         { id: 's1', name: 'Corte + Escova Modelada', cat: 'Cabelo', price: 160, old: null, dur: 60, art: 'salao', desc: 'Diagnóstico dos fios, corte personalizado e escova.' },
         { id: 's2', name: 'Mechas Iluminadas', cat: 'Coloração', price: 420, old: 490, dur: 180, art: 'cor', desc: 'Técnica suave sem marcação com proteção capilar.' },
@@ -142,6 +144,7 @@ export const PRESET_META: Record<NicheKey, { label: string; desc: string; app: A
       },
       schedule: { days: [1, 2, 3, 4, 5, 6], open: '08:00', close: '20:00', step: 30 },
       pay: { local: true, pix: true, pixPct: 30, card: true },
+      loyalty: { enabled: true, stampsNeeded: 5, rewardTitle: '50% OFF na próxima sessão', rewardPct: 50 },
       services: [
         { id: 's1', name: 'Limpeza de Pele Premium', cat: 'Facial', price: 180, old: 220, dur: 60, art: 'estetica', desc: 'Higienização profunda, LED calmante e máscara revitalizante.' },
         { id: 's2', name: 'Massagem Relaxante 60min', cat: 'Corporal', price: 170, old: null, dur: 60, art: 'spa', desc: 'Óleos aquecidos e manobras suaves para alívio de tensão.' },
@@ -186,6 +189,7 @@ export const PRESET_META: Record<NicheKey, { label: string; desc: string; app: A
       },
       schedule: { days: [1, 2, 3, 4, 5], open: '08:00', close: '18:00', step: 60 },
       pay: { local: true, pix: true, pixPct: 25, card: true },
+      loyalty: { enabled: true, stampsNeeded: 5, rewardTitle: '30% OFF no próximo atendimento', rewardPct: 30 },
       services: [
         { id: 's1', name: 'Atendimento Padrão', cat: 'Atendimentos', price: 120, old: null, dur: 60, art: 'servicos', desc: 'Sessão completa com diagnóstico inicial e execução.' },
         { id: 's2', name: 'Visita / Orçamento Técnico', cat: 'Avaliação', price: 80, old: null, dur: 45, art: 'servicos', desc: 'Avaliação detalhada para serviços sob medida.' },

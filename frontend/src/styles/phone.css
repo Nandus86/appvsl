@@ -169,5 +169,20 @@
 .ph .pn small{float:right;color:var(--mut);font-size:11px}
 .ph .pn b{display:block;font-size:13px}
 .ph .pn p{margin:1px 0 0;font-size:12.5px;color:var(--mut)}
+.ph .loy{background:linear-gradient(135deg,var(--b),color-mix(in srgb,var(--b) 65%,#111));color:#fff;border-radius:calc(var(--r) + 4px);padding:15px;margin-bottom:14px}
+.ph .loy h3{margin:0 0 3px;font:600 18px/1.2 var(--hf)}
+.ph .loy p{margin:0 0 10px;font-size:12.5px;opacity:.92}
+.ph .stamps{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}
+.ph .stamp{width:34px;height:34px;border-radius:50%;border:2px dashed rgba(255,255,255,.55);display:grid;place-items:center;font-size:15px;font-weight:700}
+.ph .stamp.on{background:#fff;color:var(--b);border-style:solid;border-color:#fff}
+.ph .loyrew{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.35);border-radius:10px;padding:8px 10px;font-size:12.5px;font-weight:600;margin-top:8px}
+.ph .custbar{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--bt);color:var(--hc);border-radius:12px;padding:9px 12px;font-size:12.5px;font-weight:600;margin-bottom:8px}
+.ph .custbar button{font-size:12px;text-decoration:underline;font-weight:600}
+.ph .rewtog{display:flex;align-items:center;justify-content:space-between;gap:10px;background:color-mix(in srgb,#198754 14%,var(--card));border:1px solid color-mix(in srgb,#198754 45%,var(--ln));border-radius:12px;padding:11px 12px;margin-top:12px;cursor:pointer}
+.ph .rewtog input{width:20px;height:20px;accent-color:#198754;flex:none}
+.ph .authbox{background:var(--card);border:1px solid var(--ln);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.ph .authtabs{display:flex;gap:6px;margin-bottom:12px}
+.ph .authtabs button{flex:1;padding:8px;border-radius:10px;border:1px solid var(--ln);font-weight:600;font-size:13px;text-align:center}
+.ph .authtabs button.on{background:var(--b);border-color:var(--b);color:#fff}
 @container (min-width:560px){.ph .pg,.ph .gal{grid-template-columns:repeat(3,minmax(0,1fr))}.ph .hero{height:300px}.ph .htx h1{font-size:36px}.ph .htx{max-width:66%;padding:28px}.ph .slots{grid-template-columns:repeat(6,minmax(0,1fr))}}
 @container (min-width:900px){.ph .pg,.ph .gal{grid-template-columns:repeat(4,minmax(0,1fr))}.ph .bk,.ph .pdx{max-width:1040px;margin-left:auto;margin-right:auto}.ph .bk{padding:0 24px}.ph .hero{height:360px}.ph .htx h1{font-size:46px}}

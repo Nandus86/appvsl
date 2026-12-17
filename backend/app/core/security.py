@@ -74,3 +74,32 @@ async def require_superadmin(user: User = Depends(get_current_user)) -> User:
     if user.role != "superadmin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acesso restrito ao administrador")
     return user
+
+
+def create_customer_token(customer_id: UUID, tenant_id: UUID) -> str:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(customer_id),
+        "role": "customer",
+        "tid": str(tenant_id),
+        "iat": now,
+        "exp": now + timedelta(days=90),
+    }
+    return jwt.encode(payload, settings.JWT_SECRET, algorithm="HS256")
+
+
+def decode_customer_token_optional(authorization: str | None) -> tuple[UUID, UUID] | None:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        return None
+    settings = get_settings()
+    try:
+        payload = jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256"])
+        if payload.get("role") != "customer":
+            return None
+        return UUID(payload["sub"]), UUID(payload["tid"])
+    except Exception:
+        return None

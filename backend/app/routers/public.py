@@ -1,13 +1,25 @@
 import random
 import urllib.parse
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.models.models import Booking, Tenant
-from app.schemas import PublicBookingIn
+from app.core.security import (
+    create_customer_token,
+    decode_customer_token_optional,
+    hash_password,
+    verify_password,
+)
+from app.models.models import Booking, Customer, Tenant
+from app.schemas import (
+    CustomerLoginIn,
+    CustomerRegisterIn,
+    CustomerRescheduleIn,
+    PublicBookingIn,
+)
+from app.services.loyalty import customer_dict, get_loyalty_cfg, normalize_phone
 from app.services.slots import compute_slots, wa_clean
 
 router = APIRouter(prefix="/api/v1/public", tags=["public"])
@@ -114,10 +126,132 @@ async def get_public_slots(
     return {"date": date, "pro_id": pro_id, "slots": slots}
 
 
+@router.post("/{slug}/customers/register", status_code=201)
+async def register_customer(
+    slug: str,
+    payload: CustomerRegisterIn,
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await _get_live_tenant(slug, db)
+    pnorm = normalize_phone(payload.phone)
+    if len(pnorm) < 8:
+        raise HTTPException(status_code=400, detail="Informe um número de WhatsApp válido com DDD.")
+
+    exists = await db.execute(
+        select(Customer).where(Customer.tenant_id == tenant.id, Customer.phone_norm == pnorm)
+    )
+    if exists.scalar_one_or_none():
+        raise HTTPException(status_code=409, detail="Este WhatsApp já tem cadastro. Faça login para entrar.")
+
+    cust = Customer(
+        tenant_id=tenant.id,
+        name=payload.name.strip(),
+        phone=payload.phone.strip(),
+        phone_norm=pnorm,
+        email=payload.email.strip(),
+        password_hash=hash_password(payload.password),
+    )
+    db.add(cust)
+    await db.flush()
+
+    # Link any previous bookings from this phone
+    prev_res = await db.execute(
+        select(Booking).where(Booking.tenant_id == tenant.id, Booking.customer_id.is_(None))
+    )
+    for b in prev_res.scalars().all():
+        if normalize_phone(b.customer_phone) == pnorm:
+            b.customer_id = cust.id
+
+    await db.commit()
+    await db.refresh(cust)
+    tok = create_customer_token(cust.id, tenant.id)
+    return {
+        "access_token": tok,
+        "customer": customer_dict(cust),
+        "loyalty": get_loyalty_cfg(tenant.published_config),
+    }
+
+
+@router.post("/{slug}/customers/login")
+async def login_customer(
+    slug: str,
+    payload: CustomerLoginIn,
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await _get_live_tenant(slug, db)
+    pnorm = normalize_phone(payload.phone)
+    res = await db.execute(
+        select(Customer).where(Customer.tenant_id == tenant.id, Customer.phone_norm == pnorm)
+    )
+    cust = res.scalar_one_or_none()
+    if not cust or not verify_password(payload.password, cust.password_hash):
+        raise HTTPException(status_code=401, detail="WhatsApp ou senha incorretos.")
+
+    tok = create_customer_token(cust.id, tenant.id)
+    return {
+        "access_token": tok,
+        "customer": customer_dict(cust),
+        "loyalty": get_loyalty_cfg(tenant.published_config),
+    }
+
+
+async def _require_customer(slug: str, authorization: str | None, db: AsyncSession) -> tuple[Tenant, Customer]:
+    tenant = await _get_live_tenant(slug, db)
+    parsed = decode_customer_token_optional(authorization)
+    if not parsed or parsed[1] != tenant.id:
+        raise HTTPException(status_code=401, detail="Faça login com seu WhatsApp para acessar.")
+    res = await db.execute(
+        select(Customer).where(Customer.id == parsed[0], Customer.tenant_id == tenant.id)
+    )
+    cust = res.scalar_one_or_none()
+    if not cust:
+        raise HTTPException(status_code=401, detail="Cliente não encontrado.")
+    return tenant, cust
+
+
+@router.get("/{slug}/customers/me")
+async def get_customer_me(
+    slug: str,
+    authorization: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant, cust = await _require_customer(slug, authorization, db)
+    res = await db.execute(
+        select(Booking)
+        .where(Booking.tenant_id == tenant.id, Booking.customer_id == cust.id)
+        .order_by(Booking.booking_date.desc(), Booking.booking_time.desc(), Booking.created_at.desc())
+    )
+    rows = res.scalars().all()
+    return {
+        "customer": customer_dict(cust),
+        "loyalty": get_loyalty_cfg(tenant.published_config),
+        "bookings": [
+            {
+                "id": str(b.id),
+                "code": b.code,
+                "customer_name": b.customer_name,
+                "booking_date": b.booking_date,
+                "booking_time": b.booking_time,
+                "duration_min": b.duration_min,
+                "pro_id": b.pro_id,
+                "pro_name": b.pro_name,
+                "services_text": b.services_text,
+                "total": float(b.total or 0),
+                "channel": b.channel,
+                "status": b.status,
+                "loyalty_awarded": b.loyalty_awarded,
+                "loyalty_redeemed": b.loyalty_redeemed,
+            }
+            for b in rows
+        ],
+    }
+
+
 @router.post("/{slug}/bookings", status_code=201)
 async def create_public_booking(
     slug: str,
     payload: PublicBookingIn,
+    authorization: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     tenant = await _get_live_tenant(slug, db)
@@ -140,12 +274,60 @@ async def create_public_booking(
     if not slot_entry or slot_entry["busy"]:
         raise HTTPException(status_code=409, detail="Este horário acabou de ser ocupado. Escolha outro.")
 
+    # Resolve or auto-register/login customer
+    cust: Customer | None = None
+    issued_token: str | None = None
+    parsed = decode_customer_token_optional(authorization)
+    if parsed and parsed[1] == tenant.id:
+        cust = (
+            await db.execute(select(Customer).where(Customer.id == parsed[0], Customer.tenant_id == tenant.id))
+        ).scalar_one_or_none()
+
+    pnorm = normalize_phone(payload.customer_phone)
+    if not cust and len(pnorm) >= 8:
+        existing_c = (
+            await db.execute(select(Customer).where(Customer.tenant_id == tenant.id, Customer.phone_norm == pnorm))
+        ).scalar_one_or_none()
+        if payload.customer_password.strip():
+            if existing_c:
+                if not verify_password(payload.customer_password, existing_c.password_hash):
+                    raise HTTPException(
+                        status_code=401,
+                        detail="Este WhatsApp já tem cadastro. Senha incorreta.",
+                    )
+                cust = existing_c
+                issued_token = create_customer_token(cust.id, tenant.id)
+            else:
+                if len(payload.customer_password.strip()) < 4:
+                    raise HTTPException(status_code=400, detail="A senha de acesso deve ter pelo menos 4 caracteres.")
+                cust = Customer(
+                    tenant_id=tenant.id,
+                    name=payload.customer_name.strip(),
+                    phone=payload.customer_phone.strip(),
+                    phone_norm=pnorm,
+                    password_hash=hash_password(payload.customer_password.strip()),
+                )
+                db.add(cust)
+                await db.flush()
+                issued_token = create_customer_token(cust.id, tenant.id)
+        elif existing_c:
+            cust = existing_c
+
     subtotal = sum(float(s.get("price") or 0) for s in chosen)
     dur = sum(int(s.get("dur") or 30) for s in chosen)
     coupon_code = payload.coupon_code.strip().upper()
     discount = 0.0
     applied_coupon = ""
-    if coupon_code:
+    loyalty_redeemed = False
+    loy = get_loyalty_cfg(cfg)
+
+    if payload.use_loyalty_reward and cust and loy["enabled"] and cust.rewards_available > 0:
+        cust.rewards_available -= 1
+        cust.rewards_redeemed += 1
+        discount = subtotal * (loy["rewardPct"] / 100.0)
+        applied_coupon = "FIDELIDADE"
+        loyalty_redeemed = True
+    elif coupon_code:
         cpn = next((c for c in (cfg.get("coupons") or []) if str(c.get("code", "")).upper() == coupon_code), None)
         if cpn:
             applied_coupon = coupon_code
@@ -169,6 +351,7 @@ async def create_public_booking(
     bk = Booking(
         code=code,
         tenant_id=tenant.id,
+        customer_id=cust.id if cust else None,
         customer_name=payload.customer_name.strip(),
         customer_phone=payload.customer_phone.strip(),
         note=payload.note.strip(),
@@ -182,12 +365,15 @@ async def create_public_booking(
         total=total,
         coupon_code=applied_coupon,
         payment_method=payload.payment_method,
+        loyalty_redeemed=loyalty_redeemed,
         channel=channel,
         status=status_val,
     )
     db.add(bk)
     await db.commit()
     await db.refresh(bk)
+    if cust:
+        await db.refresh(cust)
 
     wa_msg = _build_wa_msg(
         cfg,
@@ -215,11 +401,75 @@ async def create_public_booking(
         "pro_name": bk.pro_name,
         "services_text": bk.services_text,
         "total": bk.total,
+        "coupon_code": bk.coupon_code,
+        "loyalty_redeemed": bk.loyalty_redeemed,
         "payment_method": bk.payment_method,
         "channel": bk.channel,
         "status": bk.status,
         "wa_message": wa_msg,
         "wa_url": wa_url,
+        "customer_token": issued_token,
+        "customer": customer_dict(cust) if cust else None,
+    }
+
+
+@router.post("/{slug}/bookings/{code}/reschedule")
+async def reschedule_customer_booking(
+    slug: str,
+    code: str,
+    payload: CustomerRescheduleIn,
+    authorization: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant, cust = await _require_customer(slug, authorization, db)
+    clean_code = code if code.startswith("#") else f"#{code}"
+    res = await db.execute(
+        select(Booking).where(Booking.tenant_id == tenant.id, Booking.code == clean_code)
+    )
+    bk = res.scalar_one_or_none()
+    if not bk:
+        raise HTTPException(status_code=404, detail="Agendamento não encontrado.")
+    if bk.customer_id != cust.id and normalize_phone(bk.customer_phone) != cust.phone_norm:
+        raise HTTPException(status_code=403, detail="Este agendamento não pertence à sua conta.")
+    if bk.status in {"Concluído", "Cancelado"}:
+        raise HTTPException(status_code=400, detail="Não é possível reagendar um horário já concluído ou cancelado.")
+
+    cfg = tenant.published_config or {}
+    new_pro_id = payload.pro_id if payload.pro_id is not None else bk.pro_id
+    taken_res = await db.execute(
+        select(Booking.pro_id, Booking.booking_time).where(
+            Booking.tenant_id == tenant.id,
+            Booking.booking_date == payload.booking_date,
+            Booking.status != "Cancelado",
+            Booking.id != bk.id,
+        )
+    )
+    taken = [(r[0], r[1]) for r in taken_res.all()]
+    slots = compute_slots(cfg, payload.booking_date, new_pro_id, taken)
+    slot_entry = next((s for s in slots if s["time"] == payload.booking_time), None)
+    if not slot_entry or slot_entry["busy"]:
+        raise HTTPException(status_code=409, detail="Novo horário indisponível. Escolha outro.")
+
+    bk.booking_date = payload.booking_date
+    bk.booking_time = payload.booking_time
+    bk.pro_id = new_pro_id
+    team_map = {str(t.get("id")): t for t in (cfg.get("team") or []) if t.get("id")}
+    if new_pro_id != "any" and new_pro_id in team_map:
+        bk.pro_name = str(team_map[new_pro_id].get("name") or "Equipe")
+    elif new_pro_id == "any":
+        bk.pro_name = "Sem preferência"
+    bk.customer_id = cust.id
+
+    await db.commit()
+    await db.refresh(bk)
+    return {
+        "id": str(bk.id),
+        "code": bk.code,
+        "booking_date": bk.booking_date,
+        "booking_time": bk.booking_time,
+        "pro_id": bk.pro_id,
+        "pro_name": bk.pro_name,
+        "status": bk.status,
     }
 
 

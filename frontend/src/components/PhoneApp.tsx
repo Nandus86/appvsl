@@ -3,7 +3,7 @@ import { api } from '../lib/api';
 import { artSvg } from '../lib/artSvg';
 import { ic } from '../lib/icons';
 import { BLOCK_TYPES } from '../lib/presets';
-import type { AppConfig, BlockItem, BookingRecord, ServiceItem, TeamMember } from '../lib/types';
+import type { AppConfig, BlockItem, BookingRecord, CustomerProfile, LoyaltyConfig, ServiceItem, TeamMember } from '../lib/types';
 import { fmtDate, fmtDur, money, waClean, waUrl } from '../lib/utils';
 
 interface PhoneAppProps {
@@ -75,8 +75,17 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
   scrollBlockSignal,
 }) => {
   const storageKey = mode === 'live' && slug ? `agendapp.live.${slug}` : 'agendapp.preview.phone';
+  const custTokenKey = mode === 'live' && slug ? `agendapp.cust.${slug}` : '';
   const [tab, setTab] = useState<'home' | 'servs' | 'book' | 'bookings' | 'menu'>('home');
   const [view, setView] = useState<any>(null);
+  const [custToken, setCustToken] = useState<string>(() => (custTokenKey ? localStorage.getItem(custTokenKey) || '' : ''));
+  const [customer, setCustomer] = useState<CustomerProfile | null>(null);
+  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
+  const [authForm, setAuthForm] = useState({ name: '', phone: '', password: '', email: '' });
+  const [authBusy, setAuthBusy] = useState(false);
+  const [custPassword, setCustPassword] = useState('');
+  const [useReward, setUseReward] = useState(false);
+  const [resched, setResched] = useState<{ b: BookingRecord; date: string; time: string; proId: string; slots: Array<{ time: string; busy: boolean }>; loading: boolean; busy: boolean } | null>(null);
   const [bag, setBag] = useState<string[]>(() => {
     try {
       const s = JSON.parse(localStorage.getItem(storageKey) || 'null');
@@ -212,13 +221,64 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
     return () => { alive = false; };
   }, [mode, slug, tab, dateIso, proId]);
 
-  // Fetch live bookings status by saved codes
+  // Hydrate customer account & bookings when logged in
+  const hydrateCustomer = async (tok: string) => {
+    if (mode !== 'live' || !slug || !tok) return;
+    try {
+      const res = await api<{ customer: CustomerProfile; loyalty: LoyaltyConfig; bookings: BookingRecord[] }>(
+        `/api/v1/public/${slug}/customers/me`,
+        { headers: { Authorization: `Bearer ${tok}` } },
+      );
+      setCustomer(res.customer);
+      setLiveBookings(res.bookings);
+      setForm((f) => ({
+        ...f,
+        name: f.name || res.customer.name,
+        phone: f.phone || res.customer.phone,
+      }));
+    } catch {
+      if (custTokenKey) localStorage.removeItem(custTokenKey);
+      setCustToken('');
+      setCustomer(null);
+    }
+  };
+
   useEffect(() => {
-    if (mode !== 'live' || !slug || tab !== 'bookings' || !savedCodes.length) return;
+    if (custToken) hydrateCustomer(custToken);
+  }, [custToken, mode, slug]);
+
+  // Fetch live bookings status by saved codes when not logged in as customer
+  useEffect(() => {
+    if (mode !== 'live' || !slug || tab !== 'bookings') return;
+    if (custToken) {
+      hydrateCustomer(custToken);
+      return;
+    }
+    if (!savedCodes.length) return;
     api<BookingRecord[]>(`/api/v1/public/${slug}/bookings?codes=${encodeURIComponent(savedCodes.join(','))}`)
       .then(setLiveBookings)
       .catch(() => {});
-  }, [mode, slug, tab, savedCodes]);
+  }, [mode, slug, tab, savedCodes, custToken]);
+
+  // Fetch slots when rescheduling
+  useEffect(() => {
+    if (mode !== 'live' || !slug || view?.t !== 'reschedule' || !resched?.date) return;
+    let alive = true;
+    setResched((r) => (r ? { ...r, loading: true } : r));
+    api<{ slots: Array<{ time: string; busy: boolean }> }>(
+      `/api/v1/public/${slug}/slots?date=${resched.date}&pro_id=${encodeURIComponent(resched.proId)}`,
+    )
+      .then((res) => {
+        if (!alive) return;
+        setResched((r) => {
+          if (!r) return r;
+          const keepTime = res.slots.find((x) => x.time === r.time && !x.busy) ? r.time : (res.slots.find((x) => !x.busy)?.time || '');
+          return { ...r, slots: res.slots, time: keepTime, loading: false };
+        });
+      })
+      .catch(() => { if (alive) setResched((r) => (r ? { ...r, slots: [], loading: false } : r)); });
+    return () => { alive = false; };
+  }, [mode, slug, view?.t, resched?.date, resched?.proId]);
 
   const previewSlots = useMemo(() => {
     if (!dateIso) return [];
@@ -251,11 +311,22 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
     }
   }, [mode, slots, timeSlot]);
 
+  const loyCfg: LoyaltyConfig = {
+    enabled: A.loyalty?.enabled !== false,
+    stampsNeeded: Math.max(2, +(A.loyalty?.stampsNeeded || 5)),
+    rewardTitle: A.loyalty?.rewardTitle || '50% OFF no próximo serviço',
+    rewardPct: Math.max(5, Math.min(100, +(A.loyalty?.rewardPct || 50))),
+  };
   const bagProds = bag.map((id) => services.find((s) => s.id === id)).filter(Boolean) as ServiceItem[];
   const bagSub = bagProds.reduce((s, p) => s + (+p.price || 0), 0);
   const bagDur = bagProds.reduce((s, p) => s + (+p.dur || 30), 0);
   const cpnObj = (A.coupons || []).find((c) => c.code === coupon);
-  const discount = cpnObj ? bagSub * (cpnObj.off / 100) : 0;
+  const rewardActive = Boolean(useReward && loyCfg.enabled && customer && customer.rewards_available > 0);
+  const discount = rewardActive
+    ? bagSub * (loyCfg.rewardPct / 100)
+    : cpnObj
+      ? bagSub * (cpnObj.off / 100)
+      : 0;
   const bagTotal = Math.max(0, bagSub - discount);
 
   const toggleBag = (id: string) => {
@@ -318,25 +389,40 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
     if (mode === 'live' && slug) {
       setSubmitting(true);
       try {
-        const res = await api<BookingRecord>(`/api/v1/public/${slug}/bookings`, {
-          method: 'POST',
-          body: JSON.stringify({
-            customer_name: form.name.trim(),
-            customer_phone: form.phone.trim(),
-            note: form.note.trim(),
-            booking_date: dateIso,
-            booking_time: timeSlot,
-            pro_id: proId,
-            service_ids: bagProds.map((p) => p.id),
-            coupon_code: cpnObj?.code || '',
-            payment_method: channel === 'WhatsApp' ? 'whatsapp' : activeMethod,
-            channel,
-          }),
-        });
+        const headers: Record<string, string> = {};
+        if (custToken) headers.Authorization = `Bearer ${custToken}`;
+        const res = await api<BookingRecord & { customer_token?: string | null; customer?: CustomerProfile | null }>(
+          `/api/v1/public/${slug}/bookings`,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              customer_name: form.name.trim(),
+              customer_phone: form.phone.trim(),
+              customer_password: !custToken ? custPassword.trim() : '',
+              use_loyalty_reward: rewardActive,
+              note: form.note.trim(),
+              booking_date: dateIso,
+              booking_time: timeSlot,
+              pro_id: proId,
+              service_ids: bagProds.map((p) => p.id),
+              coupon_code: cpnObj?.code || '',
+              payment_method: channel === 'WhatsApp' ? 'whatsapp' : activeMethod,
+              channel,
+            }),
+          },
+        );
+        if (res.customer_token && custTokenKey) {
+          localStorage.setItem(custTokenKey, res.customer_token);
+          setCustToken(res.customer_token);
+        }
+        if (res.customer) setCustomer(res.customer);
         setSavedCodes((prev) => [res.code, ...prev.filter((c) => c !== res.code)]);
         setBag([]);
         setCoupon('');
         setCouponInput('');
+        setCustPassword('');
+        setUseReward(false);
         setView({ t: 'done', b: res });
         if (channel === 'WhatsApp' && res.wa_url) {
           window.open(res.wa_url, '_blank', 'noopener');
@@ -753,6 +839,151 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
       );
     }
 
+    if (view?.t === 'auth') {
+      const submitAuth = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (mode !== 'live' || !slug) {
+          showToast('Disponível no app publicado');
+          return;
+        }
+        setAuthBusy(true);
+        try {
+          const path = authTab === 'login' ? 'login' : 'register';
+          const body =
+            authTab === 'login'
+              ? { phone: authForm.phone, password: authForm.password }
+              : { name: authForm.name, phone: authForm.phone, password: authForm.password, email: authForm.email };
+          const res = await api<{ access_token: string; customer: CustomerProfile }>(
+            `/api/v1/public/${slug}/customers/${path}`,
+            { method: 'POST', body: JSON.stringify(body) },
+          );
+          if (custTokenKey) localStorage.setItem(custTokenKey, res.access_token);
+          setCustToken(res.access_token);
+          setCustomer(res.customer);
+          setForm((f) => ({ ...f, name: res.customer.name, phone: res.customer.phone }));
+          setView(null);
+          showToast(`Bem-vindo(a), ${res.customer.name}!`);
+        } catch (ex: any) {
+          showToast(ex?.message || 'Erro ao autenticar');
+        } finally {
+          setAuthBusy(false);
+        }
+      };
+
+      return (
+        <div className="bk">
+          <div className="sh"><h2>Minha conta &amp; Fidelidade</h2></div>
+          {loyCfg.enabled ? (
+            <div className="loy">
+              <h3>Cartão Fidelidade</h3>
+              <p>Complete {loyCfg.stampsNeeded} atendimentos e ganhe <b>{loyCfg.rewardTitle}</b>.</p>
+            </div>
+          ) : null}
+          <form className="authbox" onSubmit={submitAuth}>
+            <div className="authtabs">
+              <button type="button" className={authTab === 'login' ? 'on' : ''} onClick={() => setAuthTab('login')}>Já tenho conta</button>
+              <button type="button" className={authTab === 'register' ? 'on' : ''} onClick={() => setAuthTab('register')}>Criar conta</button>
+            </div>
+            {authTab === 'register' ? (
+              <>
+                <span className="lb" style={{ marginTop: 4 }}>Seu nome</span>
+                <input required value={authForm.name} onChange={(e) => setAuthForm((f) => ({ ...f, name: e.target.value }))} placeholder="Ex: Maria Clara" />
+              </>
+            ) : null}
+            <span className="lb" style={{ marginTop: 10 }}>WhatsApp (com DDD)</span>
+            <input required type="tel" value={authForm.phone} onChange={(e) => setAuthForm((f) => ({ ...f, phone: e.target.value }))} placeholder="(11) 99999-0000" />
+            <span className="lb" style={{ marginTop: 10 }}>Senha ou PIN (mín. 4 dígitos)</span>
+            <input required type="password" minLength={4} value={authForm.password} onChange={(e) => setAuthForm((f) => ({ ...f, password: e.target.value }))} placeholder="••••" />
+            <button className="btn" style={{ marginTop: 14 }} disabled={authBusy}>
+              {authBusy ? 'Aguarde…' : authTab === 'login' ? 'Entrar na minha conta' : 'Cadastrar e ativar fidelidade'}
+            </button>
+          </form>
+        </div>
+      );
+    }
+
+    if (view?.t === 'reschedule' && resched) {
+      const rSlots = mode === 'live' ? resched.slots : previewSlots;
+      const confirmResched = async () => {
+        if (!resched.time) { showToast('Escolha um horário'); return; }
+        if (mode !== 'live' || !slug) {
+          showToast('Reagendamento simulado na prévia');
+          setView(null);
+          return;
+        }
+        setResched((r) => (r ? { ...r, busy: true } : r));
+        try {
+          const updated = await api<{ code: string; booking_date: string; booking_time: string; pro_name: string }>(
+            `/api/v1/public/${slug}/bookings/${encodeURIComponent(resched.b.code.replace('#', ''))}/reschedule`,
+            {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${custToken}` },
+              body: JSON.stringify({
+                booking_date: resched.date,
+                booking_time: resched.time,
+                pro_id: resched.proId,
+              }),
+            },
+          );
+          setLiveBookings((ls) =>
+            ls.map((x) =>
+              x.code === updated.code
+                ? { ...x, booking_date: updated.booking_date, booking_time: updated.booking_time, pro_name: updated.pro_name }
+                : x,
+            ),
+          );
+          setView(null);
+          setResched(null);
+          showToast(`Horário ${updated.code} reagendado!`);
+        } catch (ex: any) {
+          showToast(ex?.message || 'Erro ao reagendar');
+          setResched((r) => (r ? { ...r, busy: false } : r));
+        }
+      };
+
+      return (
+        <div className="bk">
+          <div className="sh"><h2>Reagendar {resched.b.code}</h2></div>
+          <p className="cap" style={{ marginTop: 0 }}><b>{resched.b.services_text}</b><br />Atual: {fmtDate(resched.b.booking_date)} às {resched.b.booking_time}</p>
+          <span className="lb">Profissional</span>
+          <div className="prolist">
+            {A.allowAnyPro !== false ? (
+              <button className={resched.proId === 'any' ? 'on' : ''} onClick={() => setResched((r) => (r ? { ...r, proId: 'any' } : r))}>
+                <span className="dot" style={{ background: 'var(--b)' }}>★</span>Sem preferência
+              </button>
+            ) : null}
+            {team.map((p) => (
+              <button key={p.id} className={resched.proId === p.id ? 'on' : ''} onClick={() => setResched((r) => (r ? { ...r, proId: p.id } : r))}>
+                <span className="dot" style={{ background: p.color || A.color }}>{(p.name || 'P').trim().charAt(0).toUpperCase()}</span>
+                {p.name}
+              </button>
+            ))}
+          </div>
+          <span className="lb">Nova data</span>
+          <div className="dates">
+            {openDates.map((d) => (
+              <button key={d.iso} className={resched.date === d.iso ? 'on' : ''} onClick={() => setResched((r) => (r ? { ...r, date: d.iso } : r))}>
+                <small>{d.wd}</small><b>{d.day}</b>
+              </button>
+            ))}
+          </div>
+          <span className="lb">Novo horário {resched.loading ? '· carregando…' : ''}</span>
+          {rSlots.length ? (
+            <div className="slots">
+              {rSlots.map((s) => (
+                <button key={s.time} className={resched.time === s.time ? 'on' : ''} disabled={s.busy} onClick={() => setResched((r) => (r ? { ...r, time: s.time } : r))}>
+                  {s.time}
+                </button>
+              ))}
+            </div>
+          ) : <p className="cap">Nenhum horário disponível neste dia.</p>}
+          <button className="btn" style={{ marginTop: 18 }} disabled={resched.busy} onClick={confirmResched}>
+            {resched.busy ? 'Reagendando…' : 'Confirmar novo horário'}
+          </button>
+        </div>
+      );
+    }
+
     if (view?.t === 'blk') {
       const b = (A.blocks || []).find((x) => x.id === view.id);
       return b ? renderBlock(b) : null;
@@ -856,9 +1087,23 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
           <div style={{ marginTop: 14 }}>
             <div className="sm"><span>Duração total</span><span>{fmtDur(bagDur)}</span></div>
             <div className="sm"><span>Subtotal</span><span>{money(bagSub)}</span></div>
-            {cpnObj ? <div className="sm"><span>Cupom {cpnObj.code}</span><span>− {money(discount)}</span></div> : null}
+            {rewardActive ? (
+              <div className="sm" style={{ color: '#198754', fontWeight: 600 }}><span>Prêmio Fidelidade (-{loyCfg.rewardPct}%)</span><span>− {money(discount)}</span></div>
+            ) : cpnObj ? (
+              <div className="sm"><span>Cupom {cpnObj.code}</span><span>− {money(discount)}</span></div>
+            ) : null}
             <div className="sm t"><span>Total</span><span>{money(bagTotal)}</span></div>
           </div>
+
+          {loyCfg.enabled && customer && customer.rewards_available > 0 ? (
+            <label className="rewtog">
+              <span>
+                <b style={{ display: 'block', fontSize: 13 }}>🎁 Usar prêmio de fidelidade</b>
+                <small style={{ color: 'var(--mut)', fontSize: 12 }}>{loyCfg.rewardTitle} ({customer.rewards_available} disponível)</small>
+              </span>
+              <input type="checkbox" checked={useReward} onChange={(e) => setUseReward(e.target.checked)} />
+            </label>
+          ) : null}
 
           {canApp ? (
             <>
@@ -873,10 +1118,30 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
             </>
           ) : null}
 
+          {mode === 'live' ? (
+            customer ? (
+              <div className="custbar" style={{ marginTop: 14 }}>
+                <span>Olá, {customer.name} · ★ {customer.stamps}/{loyCfg.stampsNeeded}</span>
+                <button type="button" onClick={() => { if (custTokenKey) localStorage.removeItem(custTokenKey); setCustToken(''); setCustomer(null); setUseReward(false); }}>Sair</button>
+              </div>
+            ) : (
+              <div className="custbar" style={{ marginTop: 14 }}>
+                <span>Já tem cadastro? Entre p/ usar fidelidade</span>
+                <button type="button" onClick={() => setView({ t: 'auth' })}>Entrar</button>
+              </div>
+            )
+          ) : null}
+
           <span className="lb">Seu nome</span>
           <input placeholder="Como prefere ser chamado(a)" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
           <span className="lb">Seu WhatsApp</span>
           <input type="tel" placeholder="(11) 99999-0000" value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} />
+          {mode === 'live' && !custToken ? (
+            <>
+              <span className="lb">Crie uma senha/PIN (salva contato, reagenda e ganha fidelidade)</span>
+              <input type="password" placeholder="Ex: 4 dígitos (opcional)" value={custPassword} onChange={(e) => setCustPassword(e.target.value)} />
+            </>
+          ) : null}
           <span className="lb">Observação (opcional)</span>
           <input placeholder="Ex: corte na tesoura..." value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />
 
@@ -899,20 +1164,73 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
 
     if (tab === 'bookings') {
       const list = mode === 'live' ? liveBookings : previewBookings;
+      const stampsCount = customer?.stamps || 0;
+      const needed = loyCfg.stampsNeeded;
       return (
         <div className="bk">
-          <div className="sh"><h2>Meus horários</h2></div>
+          {loyCfg.enabled ? (
+            <div className="loy" style={{ marginTop: 6 }}>
+              <h3>{customer ? `Fidelidade de ${customer.name}` : 'Cartão Fidelidade'}</h3>
+              <p>
+                {customer
+                  ? `${stampsCount} de ${needed} carimbos · Prêmio: ${loyCfg.rewardTitle}`
+                  : `Junte ${needed} atendimentos e ganhe ${loyCfg.rewardTitle}.`}
+              </p>
+              <div className="stamps">
+                {Array.from({ length: needed }, (_, idx) => (
+                  <span key={idx} className={`stamp${idx < stampsCount ? ' on' : ''}`}>
+                    {idx < stampsCount ? '★' : idx + 1}
+                  </span>
+                ))}
+              </div>
+              {customer && customer.rewards_available > 0 ? (
+                <div className="loyrew">🎁 Você tem {customer.rewards_available} prêmio(s) para usar no próximo agendamento!</div>
+              ) : null}
+              {mode === 'live' && !customer ? (
+                <button className="hcta" style={{ marginTop: 6 }} onClick={() => setView({ t: 'auth' })}>
+                  Entrar / Cadastrar WhatsApp
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="sh">
+            <h2>Meus horários</h2>
+            {mode === 'live' && customer ? (
+              <button style={{ color: 'var(--hc)', fontSize: 12.5, fontWeight: 600 }} onClick={() => { if (custTokenKey) localStorage.removeItem(custTokenKey); setCustToken(''); setCustomer(null); }}>Sair</button>
+            ) : null}
+          </div>
           {list.length ? list.map((b) => {
             const href = waUrl(A.whatsapp, `Olá! Sobre meu horário ${b.code} (${fmtDate(b.booking_date)} às ${b.booking_time}): `);
+            const canResched = b.status !== 'Cancelado' && b.status !== 'Concluído';
             return (
               <div key={b.id || b.code} className="od">
                 <header><span>{fmtDate(b.booking_date)} · {b.booking_time}</span><span className="st">{b.status}</span></header>
-                <p><b>{b.services_text}</b><br />{b.pro_name} · {fmtDur(b.duration_min)} · via {b.channel}</p>
+                <p><b>{b.services_text}</b><br />{b.pro_name} · {fmtDur(b.duration_min)} · via {b.channel}{b.loyalty_redeemed ? ' · 🎁 Fidelidade' : ''}</p>
                 <footer>
                   <strong>{money(b.total)}</strong>
                   <div className="act">
                     {href ? <a className="wa" href={href} target="_blank" rel="noopener noreferrer"><Ic name="wa" size={13} /> WhatsApp</a> : null}
-                    {b.status !== 'Cancelado' && b.status !== 'Concluído' ? (
+                    {canResched ? (
+                      <button onClick={() => {
+                        if (mode === 'live' && !custToken) {
+                          showToast('Entre com seu WhatsApp e senha para reagendar');
+                          setView({ t: 'auth' });
+                          return;
+                        }
+                        setResched({
+                          b,
+                          date: openDates.find((d) => d.iso === b.booking_date)?.iso || openDates[0]?.iso || b.booking_date,
+                          time: b.booking_time,
+                          proId: b.pro_id || 'any',
+                          slots: [],
+                          loading: false,
+                          busy: false,
+                        });
+                        setView({ t: 'reschedule' });
+                      }}>Reagendar</button>
+                    ) : null}
+                    {canResched ? (
                       <button onClick={async () => {
                         if (mode === 'live' && slug) {
                           await api(`/api/v1/public/${slug}/bookings/${encodeURIComponent(b.code.replace('#', ''))}/cancel`, { method: 'POST' });
@@ -943,6 +1261,13 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
       return (
         <div className="bk">
           <div className="sh"><h2>Menu</h2></div>
+          {mode === 'live' ? (
+            <button className="mn" onClick={() => setView({ t: 'auth' })}>
+              <i><Ic name="users" size={17} /></i>
+              <span>{customer ? `${customer.name} · ★ ${customer.stamps}/${loyCfg.stampsNeeded}` : 'Entrar / Cartão Fidelidade'}</span>
+              <Ic name="chev" size={16} />
+            </button>
+          ) : null}
           {(A.blocks || []).filter((b) => b.on && b.type !== 'hero').map((b) => (
             <button key={b.id} className="mn" onClick={() => setView({ t: 'blk', id: b.id })}>
               <i><Ic name={BLOCK_TYPES[b.type]?.i || 'chev'} size={17} /></i>
@@ -966,7 +1291,7 @@ export const PhoneApp: React.FC<PhoneAppProps> = ({
     return (A.blocks || []).filter((b) => b.on).map(renderBlock);
   };
 
-  const titleMap: Record<string, string> = { serv: 'Serviço', done: 'Agendamento', wa: 'WhatsApp' };
+  const titleMap: Record<string, string> = { serv: 'Serviço', done: 'Agendamento', wa: 'WhatsApp', auth: 'Minha conta', reschedule: 'Reagendar' };
   const headerTitle = view
     ? (view.t === 'blk' ? ((A.blocks || []).find((x) => x.id === view.id)?.title || '') : titleMap[view.t] || A.name)
     : A.name;

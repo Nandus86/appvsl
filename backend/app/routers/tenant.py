@@ -14,9 +14,18 @@ from app.ai.extractor import extract_services_from_text
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.models import AuditLog, Booking, PushCampaign, Tenant, User
+from app.models.models import AuditLog, Booking, Customer, PushCampaign, Tenant, User
 from app.routers.auth import _tenant_out
-from app.schemas import BookingStatusIn, ManualBookingIn, ParseTextIn, PushCreateIn, TenantUpdateIn
+from app.schemas import (
+    BookingStatusIn,
+    CustomerStampAdjustIn,
+    LoyaltyConfigIn,
+    ManualBookingIn,
+    ParseTextIn,
+    PushCreateIn,
+    TenantUpdateIn,
+)
+from app.services.loyalty import award_loyalty_for_booking, customer_dict, get_loyalty_cfg
 from app.services.slots import normalize_slug, validate_slug
 
 router = APIRouter(prefix="/api/v1/me", tags=["tenant"])
@@ -321,6 +330,8 @@ async def create_manual_booking(
         status=payload.status,
     )
     db.add(bk)
+    await db.flush()
+    await award_loyalty_for_booking(db, tenant, bk)
     await db.commit()
     await db.refresh(bk)
     return _booking_dict(bk)
@@ -371,6 +382,7 @@ async def update_booking_status(
     if payload.note is not None:
         bk.note = payload.note.strip()
 
+    await award_loyalty_for_booking(db, tenant, bk)
     await db.commit()
     await db.refresh(bk)
     return _booking_dict(bk)
@@ -562,3 +574,78 @@ async def create_push(
         "status": camp.status,
         "created_at": camp.created_at.isoformat(),
     }
+
+
+@router.get("/customers")
+async def list_registered_customers(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await _get_my_tenant(user, db)
+    res = await db.execute(
+        select(Customer)
+        .where(Customer.tenant_id == tenant.id)
+        .order_by(Customer.rewards_available.desc(), Customer.stamps.desc(), Customer.created_at.desc())
+    )
+    cfg = tenant.draft_config or {}
+    return {
+        "loyalty": get_loyalty_cfg(cfg),
+        "customers": [customer_dict(c) for c in res.scalars().all()],
+    }
+
+
+@router.post("/customers/{customer_id}/adjust")
+async def adjust_customer_loyalty(
+    customer_id: str,
+    payload: CustomerStampAdjustIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await _get_my_tenant(user, db)
+    try:
+        cid = uuid.UUID(customer_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="ID inválido.") from exc
+
+    res = await db.execute(select(Customer).where(Customer.id == cid, Customer.tenant_id == tenant.id))
+    cust = res.scalar_one_or_none()
+    if not cust:
+        raise HTTPException(status_code=404, detail="Cliente não encontrado.")
+
+    loy = get_loyalty_cfg(tenant.draft_config)
+    needed = loy["stampsNeeded"]
+    cust.stamps = max(0, cust.stamps + payload.delta_stamps)
+    cust.rewards_available = max(0, cust.rewards_available + payload.delta_rewards)
+    while cust.stamps >= needed:
+        cust.stamps -= needed
+        cust.rewards_available += 1
+
+    await db.commit()
+    await db.refresh(cust)
+    return customer_dict(cust)
+
+
+@router.put("/loyalty")
+async def update_loyalty_config(
+    payload: LoyaltyConfigIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    tenant = await _get_my_tenant(user, db)
+    loy_dict = {
+        "enabled": payload.enabled,
+        "stampsNeeded": payload.stampsNeeded,
+        "rewardTitle": payload.rewardTitle.strip(),
+        "rewardPct": payload.rewardPct,
+    }
+    draft = deepcopy(tenant.draft_config or {})
+    draft["loyalty"] = loy_dict
+    tenant.draft_config = draft
+
+    if tenant.published and tenant.published_config:
+        pub = deepcopy(tenant.published_config)
+        pub["loyalty"] = loy_dict
+        tenant.published_config = pub
+
+    await db.commit()
+    return loy_dict

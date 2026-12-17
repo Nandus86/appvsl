@@ -74,10 +74,31 @@ export interface AppConfig {
     pixPct: number;
     card: boolean;
   };
+  loyalty?: LoyaltyConfig;
   services: ServiceItem[];
   team: TeamMember[];
   coupons: CouponItem[];
   blocks: BlockItem[];
+}
+
+export interface LoyaltyConfig {
+  enabled: boolean;
+  stampsNeeded: number;
+  rewardTitle: string;
+  rewardPct: number;
+}
+
+export interface CustomerProfile {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  stamps: number;
+  total_visits: number;
+  rewards_available: number;
+  rewards_redeemed: number;
+  last_visit_at?: string | null;
+  created_at?: string;
 }
 
 export interface User {
@@ -123,6 +144,9 @@ export interface BookingRecord {
   pro_name: string;
   services_text: string;
   total: number;
+  coupon_code?: string;
+  loyalty_awarded?: boolean;
+  loyalty_redeemed?: boolean;
   payment_method?: string;
   payment_status?: 'Pendente' | 'Pago';
   paid_amount?: number;

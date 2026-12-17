@@ -25,6 +25,32 @@ class User(Base):
     tenants: Mapped[list["Tenant"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
 
 
+class Customer(Base):
+    __tablename__ = "customers"
+    __table_args__ = (
+        Index("ix_customers_tenant_phone", "tenant_id", "phone_norm", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    phone: Mapped[str] = mapped_column(String(40), nullable=False)
+    phone_norm: Mapped[str] = mapped_column(String(24), index=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    stamps: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_visits: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    rewards_available: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    rewards_redeemed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    last_visit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="customers")
+
+
 class Tenant(Base):
     __tablename__ = "tenants"
 
@@ -50,6 +76,7 @@ class Tenant(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
     owner: Mapped["User"] = relationship(back_populates="tenants")
+    customers: Mapped[list["Customer"]] = relationship(back_populates="tenant", cascade="all, delete-orphan")
     bookings: Mapped[list["Booking"]] = relationship(back_populates="tenant", cascade="all, delete-orphan")
     pushes: Mapped[list["PushCampaign"]] = relationship(back_populates="tenant", cascade="all, delete-orphan")
 
@@ -80,6 +107,11 @@ class Booking(Base):
     payment_method: Mapped[str] = mapped_column(String(32), default="local", nullable=False)
     payment_status: Mapped[str] = mapped_column(String(24), default="Pendente", nullable=False)
     paid_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("customers.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    loyalty_awarded: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    loyalty_redeemed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     channel: Mapped[str] = mapped_column(String(24), default="App", nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="Confirmado", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

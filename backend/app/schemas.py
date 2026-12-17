@@ -63,6 +63,8 @@ class ParseTextIn(BaseModel):
 class PublicBookingIn(BaseModel):
     customer_name: str = Field(..., min_length=2, max_length=120)
     customer_phone: str = Field(default="", max_length=40)
+    customer_password: str = Field(default="", max_length=100)
+    use_loyalty_reward: bool = False
     note: str = Field(default="", max_length=500)
     booking_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     booking_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")
@@ -71,6 +73,36 @@ class PublicBookingIn(BaseModel):
     coupon_code: str = Field(default="", max_length=32)
     payment_method: str = Field(default="local", max_length=32)
     channel: str = Field(default="App", max_length=24)
+
+
+class CustomerRegisterIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    phone: str = Field(..., min_length=8, max_length=40)
+    password: str = Field(..., min_length=4, max_length=100)
+    email: str = Field(default="", max_length=255)
+
+
+class CustomerLoginIn(BaseModel):
+    phone: str = Field(..., min_length=6, max_length=40)
+    password: str = Field(..., min_length=1, max_length=100)
+
+
+class CustomerRescheduleIn(BaseModel):
+    booking_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    booking_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")
+    pro_id: str | None = Field(default=None, max_length=64)
+
+
+class LoyaltyConfigIn(BaseModel):
+    enabled: bool = True
+    stampsNeeded: int = Field(default=5, ge=2, le=20)
+    rewardTitle: str = Field(default="50% OFF no próximo serviço", min_length=2, max_length=100)
+    rewardPct: int = Field(default=50, ge=5, le=100)
+
+
+class CustomerStampAdjustIn(BaseModel):
+    delta_stamps: int = Field(default=0, ge=-10, le=20)
+    delta_rewards: int = Field(default=0, ge=-5, le=10)
 
 
 class BookingStatusIn(BaseModel):

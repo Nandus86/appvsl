@@ -27,6 +27,15 @@ async def _init_db() -> None:
                 await conn.execute(
                     text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS paid_amount DOUBLE PRECISION NOT NULL DEFAULT 0")
                 )
+                await conn.execute(
+                    text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS customer_id UUID REFERENCES customers(id) ON DELETE SET NULL")
+                )
+                await conn.execute(
+                    text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS loyalty_awarded BOOLEAN NOT NULL DEFAULT FALSE")
+                )
+                await conn.execute(
+                    text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS loyalty_redeemed BOOLEAN NOT NULL DEFAULT FALSE")
+                )
             async with SessionLocal() as db:
                 email = settings.ADMIN_EMAIL.strip().lower()
                 res = await db.execute(select(User).where(User.email == email))

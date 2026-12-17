@@ -753,6 +753,23 @@ export function EditorPage({
             </div>
           ))}
           <button className="btn2 w mt" onClick={() => mutate((d) => { d.coupons.push({ code: `NOVO${d.coupons.length + 1}`, off: 10 }); })}><Ic name="plus" size={16} /> Adicionar cupom</button>
+
+          <h3>Programa de Fidelidade</h3>
+          <div className="card">
+            <label className="sw2">
+              <span>Cartão fidelidade ativo<small>Cliente junta carimbos e ganha desconto</small></span>
+              <input type="checkbox" checked={A.loyalty?.enabled !== false} onChange={(e) => mutate((d) => { d.loyalty = { enabled: e.target.checked, stampsNeeded: d.loyalty?.stampsNeeded || 5, rewardTitle: d.loyalty?.rewardTitle || '50% OFF no próximo serviço', rewardPct: d.loyalty?.rewardPct || 50 }; })} />
+            </label>
+          </div>
+          {A.loyalty?.enabled !== false ? (
+            <>
+              <div className="g2">
+                <label className="f"><span>Carimbos p/ prêmio</span><input type="number" min={2} max={20} value={A.loyalty?.stampsNeeded || 5} onChange={(e) => mutate((d) => { d.loyalty = { enabled: true, stampsNeeded: Math.max(2, +e.target.value || 5), rewardTitle: d.loyalty?.rewardTitle || '50% OFF no próximo serviço', rewardPct: d.loyalty?.rewardPct || 50 }; })} /></label>
+                <label className="f"><span>Desconto (%)</span><input type="number" min={5} max={100} value={A.loyalty?.rewardPct || 50} onChange={(e) => mutate((d) => { d.loyalty = { enabled: true, stampsNeeded: d.loyalty?.stampsNeeded || 5, rewardTitle: d.loyalty?.rewardTitle || '50% OFF no próximo serviço', rewardPct: Math.max(5, Math.min(100, +e.target.value || 50)) }; })} /></label>
+              </div>
+              <label className="f"><span>Nome do prêmio</span><input value={A.loyalty?.rewardTitle || '50% OFF no próximo serviço'} onChange={(e) => mutate((d) => { d.loyalty = { enabled: true, stampsNeeded: d.loyalty?.stampsNeeded || 5, rewardTitle: e.target.value, rewardPct: d.loyalty?.rewardPct || 50 }; })} /></label>
+            </>
+          ) : null}
         </>
       );
     }

@@ -21,6 +21,12 @@ async def _init_db() -> None:
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
+                await conn.execute(
+                    text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_status VARCHAR(24) NOT NULL DEFAULT 'Pendente'")
+                )
+                await conn.execute(
+                    text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS paid_amount DOUBLE PRECISION NOT NULL DEFAULT 0")
+                )
             async with SessionLocal() as db:
                 email = settings.ADMIN_EMAIL.strip().lower()
                 res = await db.execute(select(User).where(User.email == email))

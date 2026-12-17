@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, setToken } from '../lib/api';
 import { PRESET_META } from '../lib/presets';
 import type { NicheKey, Tenant, User } from '../lib/types';
@@ -7,6 +7,7 @@ import { slugify } from '../lib/utils';
 
 export function LoginPage({ onAuth }: { onAuth: (u: User, t: Tenant | null) => void }) {
   const nav = useNavigate();
+  const [params] = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [err, setErr] = useState('');
@@ -23,7 +24,12 @@ export function LoginPage({ onAuth }: { onAuth: (u: User, t: Tenant | null) => v
       });
       setToken(res.access_token);
       onAuth(res.user, res.tenant);
-      nav(res.user.role === 'superadmin' ? '/admin' : '/editor');
+      const next = params.get('next');
+      if (next && next.startsWith('/')) {
+        nav(next);
+      } else {
+        nav(res.user.role === 'superadmin' && !res.tenant ? '/admin' : '/painel');
+      }
     } catch (ex: any) {
       setErr(ex?.message || 'Erro ao entrar');
     } finally {

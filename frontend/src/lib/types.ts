@@ -124,6 +124,8 @@ export interface BookingRecord {
   services_text: string;
   total: number;
   payment_method?: string;
+  payment_status?: 'Pendente' | 'Pago';
+  paid_amount?: number;
   channel: string;
   status: string;
   created_at?: string;

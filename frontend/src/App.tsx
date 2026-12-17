@@ -6,6 +6,7 @@ import { AdminPage } from './pages/AdminPage';
 import { LoginPage, RegisterPage } from './pages/AuthPages';
 import { EditorPage } from './pages/EditorPage';
 import { PublicAppPage } from './pages/PublicAppPage';
+import { TenantAdminPage } from './pages/TenantAdminPage';
 
 export function App() {
   const [ready, setReady] = useState(false);
@@ -56,7 +57,7 @@ export function App() {
           path="/"
           element={
             user ? (
-              <Navigate to={user.role === 'superadmin' && !tenant ? '/admin' : '/editor'} replace />
+              <Navigate to={user.role === 'superadmin' && !tenant ? '/admin' : '/painel'} replace />
             ) : (
               <Navigate to="/login" replace />
             )
@@ -64,6 +65,30 @@ export function App() {
         />
         <Route path="/login" element={<LoginPage onAuth={onAuth} />} />
         <Route path="/cadastro" element={<RegisterPage onAuth={onAuth} />} />
+        <Route
+          path="/painel"
+          element={
+            user && tenant ? (
+              <TenantAdminPage user={user} tenant={tenant} onLogout={onLogout} />
+            ) : user?.role === 'superadmin' ? (
+              <Navigate to="/admin" replace />
+            ) : (
+              <Navigate to="/login?next=/painel" replace />
+            )
+          }
+        />
+        <Route
+          path="/:slug/admin"
+          element={
+            user && tenant ? (
+              <Navigate to="/painel" replace />
+            ) : user?.role === 'superadmin' ? (
+              <Navigate to="/admin" replace />
+            ) : (
+              <Navigate to="/login?next=/painel" replace />
+            )
+          }
+        />
         <Route
           path="/editor"
           element={

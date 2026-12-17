@@ -78,6 +78,8 @@ class Booking(Base):
     total: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     coupon_code: Mapped[str] = mapped_column(String(32), default="", nullable=False)
     payment_method: Mapped[str] = mapped_column(String(32), default="local", nullable=False)
+    payment_status: Mapped[str] = mapped_column(String(24), default="Pendente", nullable=False)
+    paid_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     channel: Mapped[str] = mapped_column(String(24), default="App", nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="Confirmado", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

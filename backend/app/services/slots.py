@@ -4,6 +4,7 @@ from datetime import datetime
 
 RESERVED_SLUGS = {
     "admin",
+    "painel",
     "editor",
     "login",
     "cadastro",

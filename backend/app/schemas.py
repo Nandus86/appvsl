@@ -74,7 +74,35 @@ class PublicBookingIn(BaseModel):
 
 
 class BookingStatusIn(BaseModel):
-    status: str = Field(..., pattern=r"^(Confirmado|Pendente|Concluído|Cancelado)$")
+    status: str | None = Field(default=None, pattern=r"^(Confirmado|Pendente|Concluído|Cancelado)$")
+    payment_status: str | None = Field(default=None, pattern=r"^(Pendente|Pago)$")
+    payment_method: str | None = Field(default=None, max_length=32)
+    paid_amount: float | None = Field(default=None, ge=0)
+    total: float | None = Field(default=None, ge=0)
+    booking_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    booking_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    pro_id: str | None = Field(default=None, max_length=64)
+    pro_name: str | None = Field(default=None, max_length=120)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ManualBookingIn(BaseModel):
+    customer_name: str = Field(..., min_length=2, max_length=120)
+    customer_phone: str = Field(default="", max_length=40)
+    note: str = Field(default="", max_length=500)
+    booking_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    booking_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")
+    pro_id: str = Field(default="any", max_length=64)
+    pro_name: str = Field(default="", max_length=120)
+    service_ids: list[str] = Field(default_factory=list)
+    custom_service: str = Field(default="", max_length=200)
+    duration_min: int | None = Field(default=None, ge=5, le=720)
+    total: float | None = Field(default=None, ge=0)
+    payment_method: str = Field(default="local", max_length=32)
+    payment_status: str = Field(default="Pendente", pattern=r"^(Pendente|Pago)$")
+    paid_amount: float | None = Field(default=None, ge=0)
+    channel: str = Field(default="Balcão", max_length=24)
+    status: str = Field(default="Confirmado", pattern=r"^(Confirmado|Pendente|Concluído|Cancelado)$")
 
 
 class PushCreateIn(BaseModel):

@@ -764,8 +764,11 @@ export function EditorPage({
       return (
         <>
           <div className="ph2">
-            <h2>Agenda (Postgres)</h2>
-            {bookings.length ? <button className="btn2" onClick={async () => { await api('/api/v1/me/bookings', { method: 'DELETE' }); setBookings([]); flash('Agenda limpa'); }}>Limpar</button> : null}
+            <h2>Agenda (Resumo)</h2>
+            <Link className="btn2" style={{ minHeight: 36, padding: '6px 12px', fontSize: 13 }} to="/painel">Painel completo →</Link>
+          </div>
+          <div className="note" style={{ marginTop: 0, marginBottom: 12 }}>
+            Para lançar entradas de balcão, marcar pagamentos e gerenciar clientes, use o <Link to="/painel" style={{ fontWeight: 700, color: 'var(--acct)' }}>Painel Admin da Empresa</Link>.
           </div>
           <div className="kp">
             <div><small>Confirmados</small><b>{money(conf.reduce((s, b) => s + (+b.total || 0), 0))}</b></div>
@@ -938,7 +941,8 @@ export function EditorPage({
             {tenant.published && tenant.status === 'active' ? (
               <a href={liveUrl} target="_blank" rel="noopener noreferrer">Abrir /{tenant.slug}</a>
             ) : null}
-            {user.role === 'superadmin' ? <Link to="/admin">Admin</Link> : null}
+            <Link to="/painel">Painel / Entradas</Link>
+            {user.role === 'superadmin' ? <Link to="/admin">Super Admin</Link> : null}
             <button onClick={() => { setToken(null); onLogout(); nav('/login'); }}>Sair</button>
           </div>
         </div>
